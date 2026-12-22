@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import type { ShoppingEntry, ShoppingGroup, ShoppingItem } from './shopping';
+import type { ShoppingEntry, ShoppingGroup, ShoppingItem, ShoppingSection } from './shopping';
 import {
+  compareShoppingNames,
   formatCount,
   groupShopping,
   keepShoppingChecks,
@@ -8,7 +9,9 @@ import {
   parseShopping,
   parseStoredShopping,
   replaceShoppingLine,
+  sectionShopping,
   serializeShopping,
+  setAllShoppingChecks,
   shoppingText,
   SHOPPING_FORMAT_MESSAGE,
   SHOPPING_NAME_MESSAGE,
@@ -202,16 +205,152 @@ describe('keepShoppingChecks', () => {
   });
 });
 
-describe('sortShopping', () => {
-  it('unmarked products come first in list order, marked ones after them, also in list order', () => {
-    const first = makeItem({ name: 'огурцы' });
-    const second = makeItem({ name: 'хлеб', check: true });
-    const third = makeItem({ name: 'молоко' });
-    const fourth = makeItem({ name: 'бананы', check: true });
+describe('compareShoppingNames', () => {
+  it('sorts Russian names alphabetically regardless of case and «ё»; a space and a hyphen sort before letters', () => {
+    expect(compareShoppingNames('молоко', 'огурцы')).toBeLessThan(0);
+    expect(compareShoppingNames('Огурцы', '  огурцы ')).toBe(0);
+    expect(compareShoppingNames('свёкла', 'Сельдерей')).toBeLessThan(0);
+    expect(compareShoppingNames('бананы', 'яйца')).toBeLessThan(0);
+    expect(compareShoppingNames('лук', 'лук красный')).toBeLessThan(0);
+    expect(compareShoppingNames('лук красный', 'лук-порей')).toBeLessThan(0);
+  });
+});
 
-    expect(sortShopping([first, second, third, fourth])).toEqual([first, third, second, fourth]);
+describe('sortShopping', () => {
+  it('groups go in their order — vegetables, fruits, bakery, animal, other; inside a group — alphabetically', () => {
+    const milk = makeItem({ name: 'молоко', unit: 'л' });
+    const cucumbers = makeItem({ name: 'огурцы' });
+    const bread = makeItem({ name: 'хлеб', unit: 'шт' });
+    const bananas = makeItem({ name: 'бананы' });
+    const sugar = makeItem({ name: 'сахар', unit: 'кг' });
+
+    expect(sortShopping([milk, bread, sugar, bananas, cucumbers])).toEqual([cucumbers, bananas, bread, milk, sugar]);
     expect(sortShopping([])).toEqual([]);
-    expect([first, second, third, fourth]).toEqual([first, second, third, fourth]);
+  });
+
+  it('inside a group unchecked products come first alphabetically, checked ones after them, also alphabetically', () => {
+    const cucumbers = makeItem({ name: 'огурцы' });
+    const tomatoes = makeItem({ name: 'помидоры', unit: 'шт' });
+    const onions = makeItem({ name: 'лук', unit: 'кг' });
+    const checkedOnions = makeItem({ name: 'лук', unit: 'кг', check: true });
+    const checkedCucumbers = makeItem({ name: 'огурцы', check: true });
+
+    expect(sortShopping([cucumbers, tomatoes, onions])).toEqual([onions, cucumbers, tomatoes]);
+    expect(sortShopping([tomatoes, checkedCucumbers, onions, checkedOnions])).toEqual([
+      onions,
+      tomatoes,
+      checkedCucumbers,
+      checkedOnions,
+    ]);
+  });
+
+  it('keeps the list order of equal names, returns the same objects in a new array and does not change the input', () => {
+    const first = makeItem({ name: 'помидоры', unit: 'шт' });
+    const second = makeItem({ name: 'помидоры', unit: 'банка' });
+    const input = [second, first, makeItem({ name: 'огурцы' })];
+
+    const sorted = sortShopping(input);
+
+    expect(sorted).toEqual([input[2], first, second]);
+    expect(sorted).not.toBe(input);
+    expect(input[0]).toBe(second);
+  });
+});
+
+describe('sectionShopping', () => {
+  /** Разделы по одному в строке: «Заголовок:часть, часть…», часть — название или «заголовок[названия…]». */
+  function outline(sections: readonly ShoppingSection[]): string[] {
+    return sections.map((section) => {
+      const parts = section.parts.map((part) =>
+        part.title === ''
+          ? String(part.items[0]?.name)
+          : `${part.title}[${part.items.map((item) => item.name).join('|')}]`,
+      );
+      return `${section.title}:${parts.join(', ')}`;
+    });
+  }
+
+  it('puts products into groups in display order, without empty groups; the order inside a group is kept', () => {
+    const entries = parseShopping('молоко - 5л\nогурцы - 1 кг\nхлеб - 1 шт\nбананы - 1 кг\nсахар - 1 кг').entries;
+
+    const sections = sectionShopping(sortShopping(entries));
+
+    expect(sections.map((section) => [section.id, section.title])).toEqual([
+      ['vegetables', 'Овощи'],
+      ['fruits', 'Фрукты'],
+      ['bakery', 'Хлебобулочные'],
+      ['animal', 'Мясное (животного происхождения)'],
+      ['other', 'Прочее'],
+    ]);
+    expect(outline(sections)).toEqual([
+      'Овощи:огурцы',
+      'Фрукты:бананы',
+      'Хлебобулочные:хлеб',
+      'Мясное (животного происхождения):молоко',
+      'Прочее:сахар',
+    ]);
+  });
+
+  it('inside a group products with the same beginning of the name form a subgroup; a checked one stays after the rest', () => {
+    const entries = parseShopping('помидоры маленькие - 1 шт\nогурцы - 1 кг\nпомидоры большие - 1 кг').entries;
+    expect(outline(sectionShopping(sortShopping(entries)))).toEqual([
+      'Овощи:огурцы[огурцы], помидоры[помидоры большие|помидоры маленькие]',
+    ]);
+
+    const small = entries[0];
+    if (small === undefined) {
+      throw new Error('продукты не разобрались');
+    }
+    const marked = updateShoppingItem(entries, small, { check: true });
+    expect(outline(sectionShopping(sortShopping(marked?.items ?? [])))).toEqual([
+      'Овощи:огурцы[огурцы], помидоры большие, помидоры маленькие',
+    ]);
+  });
+
+  it('an empty list gives no sections; returns the same objects and does not change the input', () => {
+    const entries = parseShopping('огурцы - 1 кг\nхлеб - 1 шт').entries;
+    const before = [...entries];
+
+    const sections = sectionShopping(sortShopping(entries));
+
+    expect(sectionShopping([])).toEqual([]);
+    expect(sections.map((section) => section.parts[0]?.items[0])).toEqual([entries[0], entries[1]]);
+    expect(entries).toEqual(before);
+  });
+});
+
+describe('setAllShoppingChecks', () => {
+  it('marks all products: changed ones are new objects, those already marked stay the same objects', () => {
+    const cucumbers = makeItem({ name: 'огурцы' });
+    const bread = makeItem({ name: 'хлеб', unit: 'шт', check: true });
+    const milk = makeItem({ name: 'молоко', unit: 'л' });
+    const input = [cucumbers, bread, milk];
+
+    const marked = setAllShoppingChecks(input, true);
+
+    expect(marked.map((item) => [item.name, item.check])).toEqual([
+      ['огурцы', true],
+      ['хлеб', true],
+      ['молоко', true],
+    ]);
+    expect(marked[0]).not.toBe(cucumbers);
+    expect(marked[1]).toBe(bread);
+    expect(input.map((item) => item.check)).toEqual([false, true, false]);
+  });
+
+  it('removes the mark from all products', () => {
+    const marked = [makeItem({ name: 'огурцы', check: true }), makeItem({ name: 'хлеб', unit: 'шт' })];
+
+    expect(setAllShoppingChecks(marked, false).map((item) => item.check)).toEqual([false, false]);
+  });
+
+  it('returns the same array when there is nothing to change, including an empty list', () => {
+    const marked = [makeItem({ name: 'огурцы', check: true }), makeItem({ name: 'хлеб', unit: 'шт', check: true })];
+    const unmarked = [makeItem({ name: 'огурцы' })];
+
+    expect(setAllShoppingChecks(marked, true)).toBe(marked);
+    expect(setAllShoppingChecks(unmarked, false)).toBe(unmarked);
+    expect(setAllShoppingChecks([], true)).toEqual([]);
   });
 });
 

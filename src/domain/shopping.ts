@@ -2,7 +2,11 @@
  * Список покупок: чистая логика без DOM, хранилища и таймеров.
  * Одна строка текста — один продукт: «название - количество», где количество —
  * число и, через пробел, единицы: «огурцы - 1 кг», «молоко - 5л».
+ * Порядок показа: по группам («Овощи», «Фрукты», …) — их определяет словарь корней
+ * (shoppingCategories.ts), внутри группы — по алфавиту, отмеченные «куплено» — после остальных.
  */
+import type { ShoppingCategoryId } from './shoppingCategories';
+import { SHOPPING_CATEGORIES, normalizeShoppingName, shoppingCategory } from './shoppingCategories';
 
 export const SHOPPING_FORMAT_MESSAGE = 'ожидается «название - количество», например: огурцы - 1 кг';
 export const SHOPPING_NAME_MESSAGE = 'не хватает названия';
@@ -160,11 +164,35 @@ export function keepShoppingChecks(
 }
 
 /**
- * Порядок показа: неотмеченные продукты — в порядке списка, отмеченные — после них,
- * тоже в порядке списка, поэтому только что отмеченный оказывается в самом низу.
+ * Сравнивает названия для сортировки по алфавиту: без учёта регистра, «ё» не отличается от «е»,
+ * дальше — по знакам юникода (для русских букв это алфавитный порядок, пробел и дефис — раньше букв).
+ */
+export function compareShoppingNames(left: string, right: string): number {
+  const a = normalizeShoppingName(left);
+  const b = normalizeShoppingName(right);
+  return a < b ? -1 : a > b ? 1 : 0;
+}
+
+/**
+ * Порядок показа: группы идут в своём порядке («Овощи», «Фрукты», «Хлебобулочные»,
+ * «Мясное», «Прочее»); внутри группы неотмеченные продукты — по алфавиту, отмеченные —
+ * после них тоже по алфавиту, поэтому только что отмеченный оказывается в самом низу своей группы.
+ * Одинаковые названия сохраняют порядок списка. Возвращает те же объекты; исходный массив не меняется.
  */
 export function sortShopping<T extends ShoppingItem>(items: readonly T[]): readonly T[] {
-  return items.filter((item) => !item.check).concat(items.filter((item) => item.check));
+  const groupOf = (item: ShoppingItem): number =>
+    SHOPPING_CATEGORIES.findIndex((category) => category.id === shoppingCategory(item.name));
+  return items
+    .map((item, index) => ({ item, index, group: groupOf(item) }))
+    .sort(
+      (a, b) =>
+        a.group - b.group ||
+        // Неотмеченные — раньше отмеченных.
+        Number(a.item.check) - Number(b.item.check) ||
+        compareShoppingNames(a.item.name, b.item.name) ||
+        a.index - b.index,
+    )
+    .map((entry) => entry.item);
 }
 
 /** Сколько знаков в начале названия определяют подгруппу продуктов. */
@@ -236,6 +264,31 @@ export function groupShopping<T extends ShoppingItem>(items: readonly T[]): read
   return parts;
 }
 
+/** Группа показа: продукты одной категории и её части — подгруппы и одиночные строки — в порядке показа. */
+export interface ShoppingSection<T extends ShoppingItem = ShoppingItem> {
+  readonly id: ShoppingCategoryId;
+  /** Заголовок группы на экране. */
+  readonly title: string;
+  /** Части группы в порядке показа: каждая — подгруппа с общим началом названия или один продукт. */
+  readonly parts: readonly ShoppingGroup<T>[];
+}
+
+/**
+ * Распределяет список показа по категориям: группы идут в своём порядке, без пустых;
+ * внутри группы продукты сохраняют взаимный порядок, а общие начала названий объединяются
+ * в подгруппы (groupShopping). Возвращает те же объекты продуктов; исходный массив не меняется.
+ */
+export function sectionShopping<T extends ShoppingItem>(items: readonly T[]): readonly ShoppingSection<T>[] {
+  const sections: ShoppingSection<T>[] = [];
+  for (const category of SHOPPING_CATEGORIES) {
+    const own = items.filter((item) => shoppingCategory(item.name) === category.id);
+    if (own.length > 0) {
+      sections.push({ id: category.id, title: category.title, parts: groupShopping(own) });
+    }
+  }
+  return sections;
+}
+
 /** Что можно изменить у продукта при работе со списком: количество, отметку «куплено» или и то и другое. */
 export type ShoppingChanges = Readonly<Partial<Pick<ShoppingItem, 'count' | 'check'>>>;
 
@@ -253,6 +306,18 @@ export function updateShoppingItem<T extends ShoppingItem>(
   }
   const item: T = { ...target, ...changes };
   return { items: items.map((current) => (current === target ? item : current)), item };
+}
+
+/**
+ * Отмечает все продукты («куплено») или снимает отметку со всех. Если менять нечего — каждый
+ * продукт уже в нужном состоянии, — возвращает тот же массив; иначе новый массив, где изменённые
+ * продукты — новые объекты, остальные — те же. Исходный массив не меняется.
+ */
+export function setAllShoppingChecks<T extends ShoppingItem>(items: readonly T[], check: boolean): readonly T[] {
+  if (items.every((item) => item.check === check)) {
+    return items;
+  }
+  return items.map((item) => (item.check === check ? item : { ...item, check }));
 }
 
 function isShoppingItem(value: unknown): value is ShoppingItem {

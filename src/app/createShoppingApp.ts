@@ -5,6 +5,7 @@ import {
   parseStoredShopping,
   replaceShoppingLine,
   serializeShopping,
+  setAllShoppingChecks,
   shoppingText,
   sortShopping,
   updateShoppingItem,
@@ -22,6 +23,11 @@ export interface ShoppingAppDependencies {
    * флажок «куплено» переключается и кликом по названию (метка `.purchase-toggle`).
    */
   readonly list: HTMLElement;
+  /**
+   * Кнопка «Выделить все» / «Снять выделение»: клик отмечает все продукты, а когда отмечены все, —
+   * снимает отметку со всех.
+   */
+  readonly selectAllButton: HTMLButtonElement;
   readonly storage: ShoppingStorage;
   readonly view: ShoppingView;
 }
@@ -50,6 +56,7 @@ export function createShoppingApp(deps: ShoppingAppDependencies): ShoppingApp {
   let storageCurrent = true;
   let inputListener: (() => void) | null = null;
   let listListener: ((event: Event) => void) | null = null;
+  let selectAllListener: (() => void) | null = null;
 
   function persist(): void {
     const text = serializeShopping(items);
@@ -130,6 +137,20 @@ export function createShoppingApp(deps: ShoppingAppDependencies): ShoppingApp {
     persist();
   }
 
+  /**
+   * «Выделить все»: отметка «куплено» у всех продуктов — или снятие отметки со всех.
+   * Текст поля не меняется; если менять нечего (в том числе список пуст), ничего не происходит.
+   */
+  function setAllChecks(check: boolean): void {
+    const next = setAllShoppingChecks(items, check);
+    if (next === items) {
+      return;
+    }
+    items = next;
+    persist();
+    render();
+  }
+
   function onListEvent(event: Event): void {
     const target = event.target;
     if (!(target instanceof Element)) {
@@ -186,6 +207,12 @@ export function createShoppingApp(deps: ShoppingAppDependencies): ShoppingApp {
       // до того, как метка флажка или сам флажок выполнят действие по клику.
       deps.list.addEventListener('click', listListener, true);
 
+      // Пока есть неотмеченные продукты — отмечаем все; когда отмечены все — снимаем все отметки.
+      selectAllListener = () => {
+        setAllChecks(!items.every((item) => item.check));
+      };
+      deps.selectAllButton.addEventListener('click', selectAllListener);
+
       render();
     },
     stop() {
@@ -197,6 +224,11 @@ export function createShoppingApp(deps: ShoppingAppDependencies): ShoppingApp {
       if (inputListener !== null) {
         deps.input.removeEventListener('input', inputListener);
         inputListener = null;
+      }
+
+      if (selectAllListener !== null) {
+        deps.selectAllButton.removeEventListener('click', selectAllListener);
+        selectAllListener = null;
       }
 
       if (listListener !== null) {

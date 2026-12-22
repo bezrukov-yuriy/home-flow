@@ -114,6 +114,8 @@ h1 {
 .icon-button:focus-visible,
 .purchase-check:focus-visible,
 .purchase-count:focus-visible,
+.purchase-section-toggle:focus-visible,
+.shopping-select-all:focus-visible,
 .auth-field input:focus-visible,
 .auth-button:focus-visible,
 .auth-link:focus-visible,
@@ -420,9 +422,92 @@ h1 {
 
 /* Покупки — список продуктов над полем ввода списка, как у расписания */
 
+/* Строка над списком: справа кнопка «Выделить все»; пока список пуст, кнопка недоступна */
+
+.shopping-toolbar {
+  display: flex;
+  justify-content: flex-end;
+  margin-bottom: 6px;
+}
+
+.shopping-select-all {
+  padding: 8px 16px;
+  font-family: inherit;
+  font-size: 14px;
+  color: var(--color-text-muted);
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius);
+  cursor: pointer;
+}
+
+.shopping-select-all:hover:not(:disabled) {
+  color: var(--color-accent);
+  border-color: var(--color-accent);
+}
+
+.shopping-select-all:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
 .purchases {
   margin-bottom: 24px;
   list-style: none;
+}
+
+/* Группа продуктов одной категории: кнопка-заголовок (клик сворачивает и разворачивает группу)
+   и вложенный список частей группы — строк продуктов и подгрупп */
+
+.purchase-section {
+  margin: 10px 0;
+}
+
+.purchase-section-toggle {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  padding: 8px 12px;
+  font-family: inherit;
+  font-size: 16px;
+  font-weight: 600;
+  text-align: left;
+  color: var(--color-heading);
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius);
+  cursor: pointer;
+}
+
+.purchase-section-toggle:hover {
+  border-color: var(--color-accent);
+}
+
+.purchase-section-marker {
+  flex: none;
+  width: 1em;
+  color: var(--color-accent);
+  text-align: center;
+}
+
+.purchase-section-title {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.purchase-section-count {
+  flex: none;
+  color: var(--color-text-muted);
+  font-size: 14px;
+  font-weight: 400;
+}
+
+.purchase-section-list {
+  list-style: none;
+  margin-top: 4px;
+  padding-left: 12px;
 }
 
 /* Строка продукта: флажок «куплено» с названием, поле количества и единицы.
@@ -557,6 +642,15 @@ h1 {
 
   .purchase-group {
     padding: 4px 6px 0;
+  }
+
+  .purchase-section-toggle {
+    gap: 8px;
+    padding: 8px 10px;
+  }
+
+  .purchase-section-list {
+    padding-left: 8px;
   }
 }
 

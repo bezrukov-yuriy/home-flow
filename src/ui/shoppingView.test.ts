@@ -12,13 +12,26 @@ function entriesOf(text: string): readonly ShoppingEntry[] {
 function makeElements(): ShoppingViewElements {
   const list = document.createElement('ul');
   list.id = 'shopping-list';
+  const selectAllButton = document.createElement('button');
+  selectAllButton.type = 'button';
+  selectAllButton.disabled = true;
   const issues = document.createElement('div');
   issues.id = 'shopping-issues';
   issues.hidden = true;
   const storageWarning = document.createElement('p');
   storageWarning.hidden = true;
-  document.body.append(list, issues, storageWarning);
-  return { list, issues, storageWarning };
+  document.body.append(list, selectAllButton, issues, storageWarning);
+  return { list, selectAllButton, issues, storageWarning };
+}
+
+/** Строки продуктов в порядке документа — по группам и подгруппам. */
+function rowsOf(list: HTMLElement): Element[] {
+  return [...list.querySelectorAll('li.purchase')];
+}
+
+/** Группы верхнего уровня в порядке показа. */
+function sectionsOf(list: HTMLElement): Element[] {
+  return [...list.children].filter((child) => child.classList.contains('purchase-section'));
 }
 
 function row(list: HTMLElement, index: number): {
@@ -29,7 +42,7 @@ function row(list: HTMLElement, index: number): {
   count: HTMLElement | null;
   unit: HTMLElement | null;
 } | null {
-  const li = list.children[index];
+  const li = rowsOf(list)[index];
   return li === undefined
     ? null
     : {
@@ -47,13 +60,13 @@ describe('createShoppingView', () => {
     document.body.innerHTML = '';
   });
 
-  it('renders one li.purchase per product in array order: label with checkbox and name, count input, unit', () => {
+  it('renders one li.purchase per product: label with checkbox and name, count input, unit', () => {
     const elements = makeElements();
     const view = createShoppingView(elements);
 
     view.render(entriesOf('огурцы - 1 кг'), []);
 
-    expect(elements.list.children.length).toBe(1);
+    expect(rowsOf(elements.list).length).toBe(1);
     const first = row(elements.list, 0);
     expect(first?.li.tagName).toBe('LI');
     expect(first?.li.className).toBe('purchase');
@@ -91,34 +104,34 @@ describe('createShoppingView', () => {
     const elements = makeElements();
     const view = createShoppingView(elements);
 
-    view.render(entriesOf('яйца - 10\nсахар - 0,5 кг'), []);
+    view.render(sortShopping(entriesOf('яйца - 10\nсахар - 0,5 кг')), []);
 
-    const eggs = row(elements.list, 0);
-    const sugar = row(elements.list, 1);
+    const sugar = row(elements.list, 0);
+    const eggs = row(elements.list, 1);
     expect(eggs?.unit?.textContent).toBe('');
     expect(eggs?.unit?.hidden).toBe(true);
     expect((sugar?.count as HTMLInputElement | null)?.value).toBe('0.5');
-    expect(row(elements.list, 1)?.name?.textContent).toBe('сахар');
+    expect(sugar?.name?.textContent).toBe('сахар');
   });
 
-  it('a checked product gets class "done" and a checked checkbox; it is shown where the array has it', () => {
+  it('a checked product gets class "done" and a checked checkbox; it stays in its group, after the unchecked ones', () => {
     const elements = makeElements();
     const view = createShoppingView(elements);
-    const entries = entriesOf('огурцы - 1 кг\nхлеб - 1 шт');
+    const entries = entriesOf('огурцы - 1 кг\nпомидоры - 1 шт');
     const first = entries[0];
     if (first === undefined) {
       throw new Error('продукты не разобрались');
     }
     const update = updateShoppingItem(entries, first, { check: true });
-    const done = update?.item ?? first;
 
-    view.render([entries[1] ?? first, done], []);
+    view.render(sortShopping(update?.items ?? []), []);
 
-    const last = row(elements.list, 1);
-    expect(last?.li.className).toBe('purchase done');
-    expect((last?.checkbox as HTMLInputElement | null)?.checked).toBe(true);
-    expect(last?.name?.textContent).toBe('огурцы');
+    const done = row(elements.list, 1);
+    expect(done?.li.className).toBe('purchase done');
+    expect((done?.checkbox as HTMLInputElement | null)?.checked).toBe(true);
+    expect(done?.name?.textContent).toBe('огурцы');
     expect(row(elements.list, 0)?.li.className).toBe('purchase');
+    expect(row(elements.list, 0)?.name?.textContent).toBe('помидоры');
   });
 
   it('reuses the same li for a product with the same line id and updates its contents', () => {
@@ -133,18 +146,21 @@ describe('createShoppingView', () => {
     expect((row(elements.list, 0)?.count as HTMLInputElement | null)?.value).toBe('2');
   });
 
-  it('removes li of products that disappeared; empty list → list is empty', () => {
+  it('removes rows of products that disappeared together with their group; empty list → list is empty', () => {
     const elements = makeElements();
     const view = createShoppingView(elements);
     view.render(entriesOf('огурцы - 1 кг\nхлеб - 1 шт'), []);
-    expect(elements.list.children.length).toBe(2);
+    expect(rowsOf(elements.list).length).toBe(2);
+    expect(sectionsOf(elements.list).length).toBe(2);
 
     view.render(entriesOf('огурцы - 1 кг'), []);
-    expect(elements.list.children.length).toBe(1);
+    expect(rowsOf(elements.list).length).toBe(1);
+    expect(sectionsOf(elements.list).length).toBe(1);
     expect(row(elements.list, 0)?.name?.textContent).toBe('огурцы');
 
     view.render([], []);
     expect(elements.list.children.length).toBe(0);
+    expect(rowsOf(elements.list).length).toBe(0);
   });
 
   it('shows the block of problem lines with their numbers and messages, and hides it without problems', () => {
@@ -207,7 +223,7 @@ describe('createShoppingView', () => {
   it('itemFor follows the product to its new row after re-render', () => {
     const elements = makeElements();
     const view = createShoppingView(elements);
-    const entries = entriesOf('огурцы - 1 кг\nхлеб - 1 шт');
+    const entries = entriesOf('огурцы - 1 кг\nпомидоры - 1 шт');
     view.render(entries, []);
     const first = entries[0];
     if (first === undefined) {
@@ -220,6 +236,27 @@ describe('createShoppingView', () => {
     expect(view.itemFor(row(elements.list, 1)?.checkbox ?? null)).toBe(update?.item);
     expect(view.itemFor(row(elements.list, 1)?.count ?? null)).toBe(update?.item);
     expect(view.itemFor(row(elements.list, 0)?.checkbox ?? null)).toBe(entries[1]);
+  });
+
+  it('itemFor follows a product that moved to another group after a rename', () => {
+    const elements = makeElements();
+    const view = createShoppingView(elements);
+    const entries = entriesOf('огурцы - 1 кг\nсахар - 1 кг');
+    view.render(entries, []);
+    expect(sectionsOf(elements.list).length).toBe(2);
+    expect(view.itemFor(row(elements.list, 1)?.checkbox ?? null)).toBe(entries[1]);
+
+    const second = entries[1];
+    if (second === undefined) {
+      throw new Error('продукты не разобрались');
+    }
+    // «Сахар» из «Прочего» стал «помидорами» — уехал в «Овощи», но остался второй строкой.
+    const renamed = entries.map((entry) => (entry === second ? { ...entry, name: 'помидоры' } : entry));
+    view.render(sortShopping(renamed), []);
+
+    expect(sectionsOf(elements.list).length).toBe(1);
+    expect(view.itemFor(row(elements.list, 1)?.checkbox ?? null)).toBe(renamed[1]);
+    expect(view.itemFor(row(elements.list, 0)?.checkbox ?? null)).toBe(entries[0]);
   });
 
   it('focusCheck moves focus to the checkbox of the product', () => {
@@ -248,39 +285,94 @@ describe('createShoppingView', () => {
   });
 });
 
-describe('createShoppingView: subgroups', () => {
+describe('createShoppingView: группы по категориям', () => {
   afterEach(() => {
     document.body.innerHTML = '';
   });
 
-  /** Строки продуктов в порядке документа — подгруппы не меняют этот порядок. */
-  function rowsOf(list: HTMLElement): Element[] {
-    return [...list.querySelectorAll('li.purchase')];
+  /** Элементы группы: кнопка-заголовок, значок, название, счётчик и вложенный список. */
+  function sectionNodes(section: Element): {
+    toggle: HTMLElement | null;
+    marker: Element | null;
+    title: Element | null;
+    count: Element | null;
+    list: HTMLElement | null;
+  } {
+    return {
+      toggle: section.querySelector('.purchase-section-toggle'),
+      marker: section.querySelector('.purchase-section-marker'),
+      title: section.querySelector('.purchase-section-title'),
+      count: section.querySelector('.purchase-section-count'),
+      list: section.querySelector('.purchase-section-list'),
+    };
   }
 
-  it('products with the same beginning of the name are shown in a subgroup at the place of the first one', () => {
+  it('the top level holds one section per category in display order: heading button with count and nested list', () => {
     const elements = makeElements();
     const view = createShoppingView(elements);
 
-    view.render(entriesOf('огурцы - 1 кг\nхлеб - 1 шт\nогурцы маринованные - 1 банка'), []);
+    view.render(sortShopping(entriesOf('молоко - 5л\nогурцы - 1 кг\nсахар - 1 кг\nбананы - 1 кг\nхлеб - 1 шт')), []);
 
-    expect(elements.list.children.length).toBe(2);
-    const group = elements.list.children[0];
-    expect(group?.tagName).toBe('LI');
-    expect(group?.className).toBe('purchase-group');
-    // Подгруппа: заголовок с общим началом названий и вложенный список строк.
-    expect(group?.children.length).toBe(2);
-    expect(group?.children[0]?.className).toBe('purchase-group-title');
-    expect(group?.children[0]?.textContent).toBe('огурцы');
-    expect(group?.children[1]?.tagName).toBe('UL');
-    expect(group?.children[1]?.className).toBe('purchase-group-list');
-    expect([...(group?.children[1]?.children ?? [])].map((li) => li.className)).toEqual(['purchase', 'purchase']);
-    expect([...elements.list.querySelectorAll('.purchase-name')].map((node) => node.textContent)).toEqual([
+    const sections = sectionsOf(elements.list);
+    expect(elements.list.children.length).toBe(5);
+    expect(sections.map((section) => section.getAttribute('data-category'))).toEqual([
+      'vegetables',
+      'fruits',
+      'bakery',
+      'animal',
+      'other',
+    ]);
+    const first = sections[0];
+    expect(first?.tagName).toBe('LI');
+    expect(first?.className).toBe('purchase-section');
+    // Группа: кнопка-заголовок (значок, название, счётчик) и вложенный список частей.
+    expect(first?.children.length).toBe(2);
+    const nodes = sectionNodes(first ?? document.createElement('li'));
+    expect(nodes.toggle?.tagName).toBe('BUTTON');
+    expect(nodes.toggle?.getAttribute('type')).toBe('button');
+    expect(nodes.toggle?.className).toBe('purchase-section-toggle');
+    expect(nodes.toggle?.getAttribute('aria-expanded')).toBe('true');
+    expect(nodes.marker?.textContent).toBe('▾');
+    expect(nodes.marker?.getAttribute('aria-hidden')).toBe('true');
+    expect(nodes.title?.textContent).toBe('Овощи');
+    expect(nodes.count?.textContent).toBe('1');
+    expect(nodes.list?.tagName).toBe('UL');
+    expect(nodes.list?.className).toBe('purchase-section-list');
+    expect(nodes.list?.hidden).toBe(false);
+    expect(nodes.list?.getAttribute('id')).toBe(nodes.toggle?.getAttribute('aria-controls'));
+    expect([...(nodes.list?.children ?? [])]).toEqual([row(elements.list, 0)?.li]);
+
+    expect(sections.map((section) => sectionNodes(section).title?.textContent)).toEqual([
+      'Овощи',
+      'Фрукты',
+      'Хлебобулочные',
+      'Мясное (животного происхождения)',
+      'Прочее',
+    ]);
+    expect(rowsOf(elements.list).map((li) => li.querySelector('.purchase-name')?.textContent)).toEqual([
+      'огурцы',
+      'бананы',
+      'хлеб',
+      'молоко',
+      'сахар',
+    ]);
+  });
+
+  it('inside a section products keep the array order and the subgroups of a common beginning', () => {
+    const elements = makeElements();
+    const view = createShoppingView(elements);
+
+    view.render(sortShopping(entriesOf('помидоры - 1 шт\nогурцы маринованные - 1 банка\nогурцы - 1 кг')), []);
+
+    expect(sectionsOf(elements.list).length).toBe(1);
+    const list = sectionNodes(sectionsOf(elements.list)[0] ?? document.createElement('li')).list;
+    expect([...(list?.children ?? [])].map((child) => child.className)).toEqual(['purchase-group', 'purchase']);
+    expect(list?.querySelector('.purchase-group-title')?.textContent).toBe('огурцы');
+    expect(rowsOf(elements.list).map((li) => li.querySelector('.purchase-name')?.textContent)).toEqual([
       'огурцы',
       'огурцы маринованные',
-      'хлеб',
+      'помидоры',
     ]);
-    expect(row(elements.list, 1)?.name?.textContent).toBe('хлеб');
   });
 
   it('a subgroup appears with a second product of the same beginning and disappears with it; rows are reused', () => {
@@ -292,8 +384,8 @@ describe('createShoppingView: subgroups', () => {
 
     view.render(entriesOf('огурцы - 1 кг\nогурцы маринованные - 1 банка'), []);
 
-    expect(elements.list.children[0]?.className).toBe('purchase-group');
-    expect(elements.list.querySelector('li.purchase')).toBe(cucumber);
+    expect(elements.list.querySelector('.purchase-group')).not.toBeNull();
+    expect(row(elements.list, 0)?.li).toBe(cucumber);
 
     view.render(entriesOf('огурцы - 1 кг'), []);
 
@@ -301,17 +393,18 @@ describe('createShoppingView: subgroups', () => {
     expect(row(elements.list, 0)?.li).toBe(cucumber);
   });
 
-  it('different beginnings give no subgroups: the list stays flat', () => {
+  it('different beginnings give no subgroups', () => {
     const elements = makeElements();
     const view = createShoppingView(elements);
 
     view.render(entriesOf('огурцы - 1 кг\nхлеб - 1 шт\nмолоко - 5л'), []);
 
     expect(elements.list.querySelector('.purchase-group')).toBeNull();
-    expect(elements.list.children.length).toBe(3);
+    expect(sectionsOf(elements.list).length).toBe(3);
+    expect(rowsOf(elements.list).length).toBe(3);
   });
 
-  it('a checked product is not grouped with an unchecked one; the heading itself gives no product', () => {
+  it('a checked product is not grouped with an unchecked one; the headings themselves give no product', () => {
     const elements = makeElements();
     const view = createShoppingView(elements);
     const entries = entriesOf('молоко - 5л\nхлеб - 1 шт\nмолоко топлёное - 1л');
@@ -322,6 +415,9 @@ describe('createShoppingView: subgroups', () => {
     }
 
     expect(view.itemFor(elements.list.querySelector('.purchase-group-title'))).toBeNull();
+    expect(view.itemFor(elements.list.querySelector('.purchase-section-toggle'))).toBeNull();
+    expect(view.itemFor(sectionsOf(elements.list)[0] ?? null)).toBeNull();
+    expect(view.itemFor(elements.list.querySelector('.purchase-section-list'))).toBeNull();
     expect(view.itemFor(rowsOf(elements.list)[1] ?? null)).toBe(entries[2]);
     expect(view.itemFor(rowsOf(elements.list)[1]?.querySelector('.purchase-check') ?? null)).toBe(entries[2]);
 
@@ -346,5 +442,130 @@ describe('createShoppingView: subgroups', () => {
     view.focusCheck(second);
 
     expect(document.activeElement).toBe(rowsOf(elements.list)[1]?.querySelector('.purchase-check'));
+  });
+
+  it('a click on the heading collapses the section: products hidden, aria-expanded="false", marker ▸; a second click expands it', () => {
+    const elements = makeElements();
+    const view = createShoppingView(elements);
+    view.render(sortShopping(entriesOf('огурцы - 1 кг\nпомидоры - 1 шт\nхлеб - 1 шт')), []);
+    const vegetableSection = sectionsOf(elements.list)[0];
+    const breadSection = sectionsOf(elements.list)[1];
+    const nodes = sectionNodes(vegetableSection ?? document.createElement('li'));
+    const toggle = nodes.toggle;
+    if (!(toggle instanceof HTMLElement) || !(nodes.list instanceof HTMLElement)) {
+      throw new Error('группа не отрисована');
+    }
+
+    toggle.click();
+
+    expect(nodes.list.hidden).toBe(true);
+    expect(toggle.getAttribute('aria-expanded')).toBe('false');
+    expect(nodes.marker?.textContent).toBe('▸');
+    // Строки остаются в разметке — только скрыты; другие группы не затронуты.
+    expect(rowsOf(elements.list).length).toBe(3);
+    expect(sectionNodes(breadSection ?? document.createElement('li')).list?.hidden).toBe(false);
+    expect(sectionNodes(breadSection ?? document.createElement('li')).toggle?.getAttribute('aria-expanded')).toBe('true');
+
+    toggle.click();
+
+    expect(nodes.list.hidden).toBe(false);
+    expect(toggle.getAttribute('aria-expanded')).toBe('true');
+    expect(nodes.marker?.textContent).toBe('▾');
+  });
+
+  it('the repeated click of a double-click on the heading does not toggle the section twice', () => {
+    const elements = makeElements();
+    const view = createShoppingView(elements);
+    view.render(entriesOf('огурцы - 1 кг'), []);
+    const nodes = sectionNodes(sectionsOf(elements.list)[0] ?? document.createElement('li'));
+    const toggle = nodes.toggle;
+    if (!(toggle instanceof HTMLElement)) {
+      throw new Error('группа не отрисована');
+    }
+
+    toggle.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, detail: 1 }));
+    expect(nodes.list?.hidden).toBe(true);
+
+    toggle.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, detail: 2 }));
+    expect(nodes.list?.hidden).toBe(true);
+  });
+
+  it('a collapsed section stays collapsed across re-renders; its element and heading are reused', () => {
+    const elements = makeElements();
+    const view = createShoppingView(elements);
+    view.render(entriesOf('огурцы - 1 кг\nхлеб - 1 шт'), []);
+    const section = sectionsOf(elements.list)[0];
+    const nodes = sectionNodes(section ?? document.createElement('li'));
+    nodes.toggle?.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
+    expect(nodes.list?.hidden).toBe(true);
+
+    view.render(entriesOf('огурцы - 1 кг\nпомидоры - 1 шт\nхлеб - 1 шт'), []);
+
+    expect(sectionsOf(elements.list)[0]).toBe(section);
+    expect(sectionNodes(section ?? document.createElement('li')).toggle).toBe(nodes.toggle);
+    expect(nodes.list?.hidden).toBe(true);
+    expect(nodes.toggle?.getAttribute('aria-expanded')).toBe('false');
+    expect(nodes.count?.textContent).toBe('2');
+    expect(rowsOf(elements.list).length).toBe(3);
+  });
+
+  it('a section that lost its last product disappears collapsed and comes back expanded', () => {
+    const elements = makeElements();
+    const view = createShoppingView(elements);
+    view.render(entriesOf('огурцы - 1 кг\nхлеб - 1 шт'), []);
+    const first = sectionsOf(elements.list)[0];
+    sectionNodes(first ?? document.createElement('li')).toggle?.click();
+    expect(elements.list.contains(first ?? null)).toBe(true);
+
+    view.render(entriesOf('хлеб - 1 шт'), []);
+
+    expect(elements.list.contains(first ?? null)).toBe(false);
+    expect(sectionsOf(elements.list).length).toBe(1);
+    expect(sectionNodes(sectionsOf(elements.list)[0] ?? document.createElement('li')).title?.textContent).toBe(
+      'Хлебобулочные',
+    );
+
+    view.render(entriesOf('огурцы - 1 кг\nхлеб - 1 шт'), []);
+
+    expect(elements.list.contains(first ?? null)).toBe(false);
+    expect(sectionNodes(sectionsOf(elements.list)[0] ?? document.createElement('li')).list?.hidden).toBe(false);
+  });
+
+  it('collapsing is per section: the other sections stay expanded', () => {
+    const elements = makeElements();
+    const view = createShoppingView(elements);
+    view.render(entriesOf('огурцы - 1 кг\nхлеб - 1 шт\nмолоко - 5л'), []);
+    const sections = sectionsOf(elements.list);
+
+    sectionNodes(sections[1] ?? document.createElement('li')).toggle?.click();
+
+    expect(sections.map((section) => sectionNodes(section).list?.hidden)).toEqual([false, true, false]);
+  });
+
+  it('the «Выделить все» button: disabled for an empty list, enabled with products, «Снять выделение» when all are checked', () => {
+    const elements = makeElements();
+    const view = createShoppingView(elements);
+
+    view.render([], []);
+    expect(elements.selectAllButton.disabled).toBe(true);
+    expect(elements.selectAllButton.textContent).toBe('Выделить все');
+
+    const entries = entriesOf('огурцы - 1 кг\nхлеб - 1 шт');
+    view.render(entries, []);
+    expect(elements.selectAllButton.disabled).toBe(false);
+    expect(elements.selectAllButton.textContent).toBe('Выделить все');
+
+    const cucumbers = entries[0];
+    if (cucumbers === undefined) {
+      throw new Error('продукты не разобрались');
+    }
+    const oneMarked = updateShoppingItem(entries, cucumbers, { check: true });
+    view.render(sortShopping(oneMarked?.items ?? []), []);
+    expect(elements.selectAllButton.textContent).toBe('Выделить все');
+
+    const allMarked = updateShoppingItem(oneMarked?.items ?? [], entries[1] ?? cucumbers, { check: true });
+    view.render(sortShopping(allMarked?.items ?? []), []);
+    expect(elements.selectAllButton.disabled).toBe(false);
+    expect(elements.selectAllButton.textContent).toBe('Снять выделение');
   });
 });

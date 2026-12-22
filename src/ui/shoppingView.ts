@@ -1,10 +1,21 @@
-import type { ShoppingEntry, ShoppingIssue } from '../domain/shopping';
-import { formatCount, groupShopping } from '../domain/shopping';
+import type { ShoppingCategoryId } from '../domain/shoppingCategories';
+import type { ShoppingEntry, ShoppingIssue, ShoppingSection } from '../domain/shopping';
+import { formatCount, sectionShopping } from '../domain/shopping';
 import { renderIssueList } from './issueList';
+
+/** Текст кнопки, когда в списке есть неотмеченные продукты. */
+const SELECT_ALL_LABEL = 'Выделить все';
+/** Текст кнопки, когда отмечены все продукты списка. */
+const UNSELECT_ALL_LABEL = 'Снять выделение';
+/** Значок у заголовка группы: свёрнутая и развёрнутая. */
+const COLLAPSED_MARK = '▸';
+const EXPANDED_MARK = '▾';
 
 /** Элементы DOM для представления списка покупок. */
 export interface ShoppingViewElements {
   list: HTMLElement;
+  /** Кнопка «Выделить все» / «Снять выделение»: доступна, только когда список не пуст. */
+  selectAllButton: HTMLButtonElement;
   /** Блок проблемных строк; в разметке имеет role="status". */
   issues: HTMLElement;
   storageWarning: HTMLElement;
@@ -13,14 +24,18 @@ export interface ShoppingViewElements {
 /** Представление списка покупок. */
 export interface ShoppingView {
   /**
-   * Полностью обновляет список и блок проблемных строк.
-   * Строки идут в порядке продуктов в массиве; продукты с общим началом названия
-   * показываются подгруппой на месте первого из них.
+   * Полноcтью обновляет список и блок проблемных строк.
+   * Продукты распределяются по группам — «Овощи», «Фрукты», «Хлебобулочные», «Мясное», «Прочее» —
+   * в порядке групп, внутри группы — в порядке массива; продукты с общим началом названия
+   * показываются подгруппой на месте первого из них. Свёрнутые группы остаются свёрнутыми.
+   * Кнопка «Выделить все» доступна, только когда список не пуст; когда отмечены все продукты,
+   * она называется «Снять выделение».
    */
   render(items: readonly ShoppingEntry[], issues: readonly ShoppingIssue[]): void;
   /**
    * Продукт, которому принадлежит нажатый элемент строки — метка флажка, флажок, название,
-   * поле количества или поля строки, — или null, если клик мимо строк (в том числе по заголовку подгруппы).
+   * поле количества или поля строки, — или null, если клик мимо строк (в том числе по заголовку
+   * группы или подгруппы).
    * Возвращается тот же объект, что был передан в render.
    */
   itemFor(target: EventTarget | null): ShoppingEntry | null;
@@ -41,16 +56,25 @@ interface ItemNodes {
   readonly unit: HTMLElement;
 }
 
-/** Оставляет только существующие строки: у продукта, которого больше нет в списке, строки нет. */
-function hasRow(li: HTMLLIElement | undefined): li is HTMLLIElement {
-  return li !== undefined;
+/** Элементы группы одной категории: кнопка-заголовок со счётчиком и вложенный список частей группы. */
+interface SectionNodes {
+  readonly li: HTMLLIElement;
+  /** Кнопка-заголовок: клик сворачивает или разворачивает группу. */
+  readonly toggle: HTMLButtonElement;
+  readonly marker: HTMLElement;
+  readonly title: HTMLElement;
+  readonly count: HTMLElement;
+  readonly list: HTMLUListElement;
 }
 
 /** Создаёт представление списка покупок из элементов DOM. */
 export function createShoppingView(elements: ShoppingViewElements): ShoppingView {
-  const { list, issues, storageWarning } = elements;
+  const { list, issues, storageWarning, selectAllButton } = elements;
   const doc = list.ownerDocument;
   const seen = new Map<string, ItemNodes>();
+  const sectionsSeen = new Map<ShoppingCategoryId, SectionNodes>();
+  /** Свёрнутые группы: состояние живёт в представлении и переживает перерисовки. */
+  const collapsed = new Set<ShoppingCategoryId>();
   let rendered: readonly ShoppingEntry[] = [];
   let ordered: HTMLLIElement[] = [];
 
@@ -102,6 +126,73 @@ export function createShoppingView(elements: ShoppingViewElements): ShoppingView
     return group;
   }
 
+  /** Показывает или прячет продукты группы по её состоянию — свёрнута или развёрнута. */
+  function applyCollapsed(id: ShoppingCategoryId): void {
+    const nodes = sectionsSeen.get(id);
+    if (nodes === undefined) {
+      return;
+    }
+    const isCollapsed = collapsed.has(id);
+    nodes.list.hidden = isCollapsed;
+    nodes.toggle.setAttribute('aria-expanded', isCollapsed ? 'false' : 'true');
+    nodes.marker.textContent = isCollapsed ? COLLAPSED_MARK : EXPANDED_MARK;
+  }
+
+  /** Группа одной категории: кнопка-заголовок (значок, название, счётчик продуктов) и список частей. */
+  function buildSection(section: ShoppingSection): SectionNodes {
+    const id = section.id;
+    const li = doc.createElement('li');
+    li.className = 'purchase-section';
+    li.setAttribute('data-category', id);
+
+    const toggle = doc.createElement('button');
+    toggle.type = 'button';
+    toggle.className = 'purchase-section-toggle';
+
+    const marker = doc.createElement('span');
+    marker.className = 'purchase-section-marker';
+    marker.setAttribute('aria-hidden', 'true');
+
+    const title = doc.createElement('span');
+    title.className = 'purchase-section-title';
+    title.textContent = section.title;
+
+    const count = doc.createElement('span');
+    count.className = 'purchase-section-count';
+
+    const nested = doc.createElement('ul');
+    nested.className = 'purchase-section-list';
+    nested.id = `shopping-section-${id}`;
+    toggle.setAttribute('aria-controls', nested.id);
+
+    const nodes: SectionNodes = { li, toggle, marker, title, count, list: nested };
+    // Сворачивание — чистое состояние показа: клик по заголовку прячет или показывает продукты
+    // группы, не трогая список и хранилище. Повторный клик двойного щелчка не сворачивает обратно.
+    toggle.addEventListener('click', (event) => {
+      if (event instanceof UIEvent && event.detail > 1) {
+        return;
+      }
+      if (collapsed.has(id)) {
+        collapsed.delete(id);
+      }
+      else {
+        collapsed.add(id);
+      }
+      applyCollapsed(id);
+    });
+
+    toggle.append(marker, title, count);
+    li.append(toggle, nested);
+    return nodes;
+  }
+
+  /** Кнопка «Выделить все»: недоступна без продуктов; «Снять выделение», когда отмечены все. */
+  function applySelectAll(items: readonly ShoppingEntry[]): void {
+    selectAllButton.disabled = items.length === 0;
+    selectAllButton.textContent =
+      items.length > 0 && items.every((item) => item.check) ? UNSELECT_ALL_LABEL : SELECT_ALL_LABEL;
+  }
+
   function apply(nodes: ItemNodes, item: ShoppingEntry): void {
     nodes.li.classList.toggle('done', item.check);
     nodes.checkbox.checked = item.check;
@@ -135,19 +226,51 @@ export function createShoppingView(elements: ShoppingViewElements): ShoppingView
       }
     }
 
-    // Верхний уровень списка: одиночные строки и подгруппы — в порядке показа.
+    // Верхний уровень списка — группы по категориям, внутри — одиночные строки и подгруппы
+    // в порядке показа. Обёртки групп переиспользуются (в них живёт состояние сворачивания),
+    // обёртки подгрупп собираются заново, строки продуктов переиспользуются.
+    const sections = sectionShopping(items);
     const top: HTMLLIElement[] = [];
-    for (const part of groupShopping(items)) {
-      const partRows = part.items.map((item) => rows.get(item.id)).filter(hasRow);
-      const only = partRows[0];
-      top.push(part.items.length === 1 && only !== undefined ? only : buildGroup(part.title, partRows));
+    const shownItems: ShoppingEntry[] = [];
+    const shownRows: HTMLLIElement[] = [];
+    for (const section of sections) {
+      let nodes = sectionsSeen.get(section.id);
+      if (nodes === undefined) {
+        nodes = buildSection(section);
+        sectionsSeen.set(section.id, nodes);
+      }
+      nodes.count.textContent = String(section.parts.reduce((sum, part) => sum + part.items.length, 0));
+
+      const sectionTop: HTMLLIElement[] = [];
+      for (const part of section.parts) {
+        const partRows: HTMLLIElement[] = [];
+        for (const item of part.items) {
+          const row = rows.get(item.id);
+          if (row !== undefined) {
+            partRows.push(row);
+            shownItems.push(item);
+          }
+        }
+        const only = partRows[0];
+        sectionTop.push(part.items.length === 1 && only !== undefined ? only : buildGroup(part.title, partRows));
+        shownRows.push(...partRows);
+      }
+      nodes.list.replaceChildren(...sectionTop);
+      applyCollapsed(section.id);
+      top.push(nodes.li);
     }
 
-    // Прежние обёртки подгрупп больше не нужны: список верхнего уровня собирается заново,
-    // строки продуктов переиспользуются.
+    for (const [id, nodes] of sectionsSeen) {
+      if (!sections.some((section) => section.id === id)) {
+        nodes.li.remove();
+        sectionsSeen.delete(id);
+      }
+    }
+
     list.replaceChildren(...top);
-    rendered = items;
-    ordered = items.map((item) => rows.get(item.id)).filter(hasRow);
+    rendered = shownItems;
+    ordered = shownRows;
+    applySelectAll(items);
 
     renderIssueList(issues, issuesList);
   }

@@ -45,6 +45,7 @@ const DAILY_STORAGE_KEY = 'daily-list';
 /** Ключ списка покупок: JSON-массив объектов {name, count, unit, check}. */
 const SHOPPING_STORAGE_KEY = 'shopping-list';
 
+
 /** Ключ активной вкладки: id вкладки текстом — при следующем открытии страницы она откроется снова. */
 const TAB_STORAGE_KEY = 'active-tab';
 
@@ -120,9 +121,11 @@ const dailyApp = createDailyTodoApp({
 const shoppingApp = createShoppingApp({
   input: getRequiredElement('shopping-input', HTMLTextAreaElement),
   list: getRequiredElement('shopping-list', HTMLElement),
+  selectAllButton: getRequiredElement('shopping-select-all', HTMLButtonElement),
   storage: createShoppingStorage(SHOPPING_STORAGE_KEY, getStorage),
   view: createShoppingView({
     list: getRequiredElement('shopping-list', HTMLElement),
+    selectAllButton: getRequiredElement('shopping-select-all', HTMLButtonElement),
     issues: getRequiredElement('shopping-issues', HTMLElement),
     storageWarning: getRequiredElement('shopping-storage-warning', HTMLElement),
   }),
