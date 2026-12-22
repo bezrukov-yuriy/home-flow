@@ -76,3 +76,54 @@ export interface Timeline {
   /** Ближайшее событие или null, если до конца суток событий нет. */
   readonly next: TimelineEntry | null;
 }
+
+/** Пользователь аккаунта: сведения о нём, которые нужны приложению. */
+export interface AuthUser {
+  /** Устойчивый идентификатор пользователя в сервисе авторизации. */
+  readonly id: string;
+  readonly email: string;
+}
+
+/** Событие авторизации: вход, выход, переход по ссылке восстановления пароля, обновление токена. */
+export interface AuthEvent {
+  readonly type: 'signed-in' | 'signed-out' | 'password-recovery' | 'token-refreshed';
+  /** Пользователь, к которому относится событие; null — при выходе. */
+  readonly user: AuthUser | null;
+}
+
+/** Статус синхронизации данных браузера с облаком. */
+export type SyncStatus =
+  /** Нечего отправлять: пользователь не вошёл или данные не менялись. */
+  | 'idle'
+  /** Изменения ждут отложенного сохранения или сохраняются прямо сейчас. */
+  | 'syncing'
+  /** Последнее сохранение удалось. */
+  | 'synced'
+  /** Последнее сохранение не удалось. */
+  | 'error'
+  /** Последнее сохранение не удалось: сервер недоступен, нет сети. */
+  | 'offline';
+
+/**
+ * Ошибка внешнего сервиса в терминах приложения — то, что сервис сообщает о неудаче.
+ * Код и текст приходят из сервиса как есть; приложение переводит их на русский язык (domain/auth.ts).
+ */
+export interface ServiceError {
+  /** Код ошибки сервиса (например, 'invalid_credentials') или null, если кода нет. */
+  readonly code: string | null;
+  /** Текст ошибки на языке сервиса или null, если текста нет. */
+  readonly message: string | null;
+  /** true — запрос не дошёл до сервера: нет сети. */
+  readonly network: boolean;
+}
+
+/** Успешный ответ внешнего сервиса: неудачи возвращаются результатом, а не исключением. */
+export interface ServiceSuccess {
+  readonly ok: true;
+}
+
+/** Неудачный ответ внешнего сервиса. */
+export interface ServiceFailure {
+  readonly ok: false;
+  readonly error: ServiceError;
+}

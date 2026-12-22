@@ -1,0 +1,224 @@
+/**
+ * Приложение аккаунта: связывает окно аккаунта (ui/authView.ts) с сервисом авторизации.
+ *
+ * Проверяет поля формы, выполняет запросы входа, регистрации, восстановления и смены пароля,
+ * показывает ошибки на русском языке. Реагирует на события аккаунта: при входе закрывает окно,
+ * при переходе по ссылке из письма открывает ввод нового пароля, при выходе возвращает кнопку
+ * к «Войти». За статус синхронизации и вопрос о данных отвечает createCloudSyncApp —
+ * с тем же представлением.
+ */
+import { authErrorMessage, emailIssue, passwordIssue, signInIssue } from '../domain/auth';
+import type { AuthUser, ServiceError } from '../domain/types';
+import type { AuthService } from '../services/authService';
+import type { AuthInput, AuthView } from '../ui/authView';
+
+/** Сообщения приложения аккаунта. */
+export const AUTH_APP_MESSAGES = {
+  /** Регистрация с подтверждением email: вход будет выполнен после перехода по ссылке из письма. */
+  confirmEmail: (email: string): string =>
+    `Аккаунт создан. Проверьте почту: на ${email} отправлена ссылка для подтверждения регистрации.`,
+  /** Письмо для сброса пароля отправлено. */
+  resetSent: (email: string): string => `Ссылка для сброса пароля отправлена на ${email}`,
+  /** Новый пароль сохранён. */
+  passwordSaved: 'Новый пароль сохранён.',
+} as const;
+
+/** Зависимости для создания приложения аккаунта. */
+export interface AuthAppDependencies {
+  readonly auth: AuthService;
+  readonly view: AuthView;
+  /**
+   * Адрес страницы приложения — по нему ссылка из письма возвращает пользователя.
+   * Без параметров адреса и якоря; должен быть разрешён в настройках сервиса авторизации.
+   */
+  readonly redirectUrl: string;
+  /** Повторяет неудачное действие синхронизации — кнопка «Повторить» в окне аккаунта. */
+  readonly retry: () => void;
+}
+
+/** Приложение аккаунта. */
+export interface AuthApp {
+  start(): void;
+  stop(): void;
+}
+
+/** Проблема заполнения формы; null — можно отправлять. */
+export function authInputIssue(input: AuthInput): string | null {
+  switch (input.mode) {
+    case 'signin':
+      return signInIssue(input.email, input.password);
+    case 'signup':
+      return emailIssue(input.email) ?? passwordIssue(input.password);
+    case 'reset':
+      return emailIssue(input.email);
+    case 'new-password':
+      return passwordIssue(input.password);
+  }
+}
+
+/** Создаёт приложение аккаунта. */
+export function createAuthApp(deps: AuthAppDependencies): AuthApp {
+  const { auth, view } = deps;
+  let started = false;
+  /** Номер запроса: ответ прежнего запроса или остановленного приложения игнорируется. */
+  let request = 0;
+  let user: AuthUser | null = null;
+  let stopAuth: (() => void) | null = null;
+  const stops: (() => void)[] = [];
+
+  function showFailure(error: ServiceError): void {
+    view.setFormMessage({ kind: 'warning', text: authErrorMessage(error) });
+  }
+
+  function showInfo(text: string): void {
+    view.setFormMessage({ kind: 'info', text });
+  }
+
+  /** Выполняет запрос формы и, если ответ не устарел, передаёт его в done. */
+  async function run<T>(query: () => Promise<T>, done: (result: T) => void): Promise<void> {
+    const current = ++request;
+    view.setBusy(true);
+    view.setFormMessage(null);
+    const result = await query();
+    if (!started || current !== request) {
+      return;
+    }
+    view.setBusy(false);
+    done(result);
+  }
+
+  /** Обрабатывает отправленную форму. */
+  async function submit(input: AuthInput): Promise<void> {
+    if (!started) {
+      return;
+    }
+    const issue = authInputIssue(input);
+    if (issue !== null) {
+      view.setFormMessage({ kind: 'warning', text: issue });
+      return;
+    }
+
+    switch (input.mode) {
+      case 'signin':
+        await run(
+          () => auth.signIn(input.email, input.password),
+          (result) => {
+            if (result.ok) {
+              view.close();
+            } else {
+              showFailure(result.error);
+            }
+          },
+        );
+        return;
+      case 'signup':
+        await run(
+          () => auth.signUp(input.email, input.password),
+          (signedUp) => {
+            if (!signedUp.ok) {
+              showFailure(signedUp.error);
+            } else if (signedUp.needsConfirmation) {
+              showInfo(AUTH_APP_MESSAGES.confirmEmail(input.email));
+            }
+            // Без подтверждения email окно закрывает событие входа.
+          },
+        );
+        return;
+      case 'reset':
+        await run(
+          () => auth.resetPasswordForEmail(input.email, deps.redirectUrl),
+          (result) => {
+            if (result.ok) {
+              showInfo(AUTH_APP_MESSAGES.resetSent(input.email));
+            } else {
+              showFailure(result.error);
+            }
+          },
+        );
+        return;
+      case 'new-password':
+        await run(
+          () => auth.updatePassword(input.password),
+          (result) => {
+            if (result.ok) {
+              showInfo(AUTH_APP_MESSAGES.passwordSaved);
+            } else {
+              showFailure(result.error);
+            }
+          },
+        );
+        return;
+    }
+  }
+
+  const app: AuthApp = {
+    start() {
+      if (started) {
+        return;
+      }
+      started = true;
+
+      stops.push(
+        view.onOpen(() => {
+          view.open(user === null ? 'signin' : 'account');
+        }),
+        view.onSignOut(() => {
+          void auth.signOut();
+        }),
+        view.onRetry(() => {
+          deps.retry();
+        }),
+        view.onSubmit((input) => {
+          void submit(input);
+        }),
+      );
+
+      stopAuth = auth.onAuthStateChange((event) => {
+        if (event.type === 'signed-out') {
+          user = null;
+          view.setAccount(null);
+          if (view.isOpen() && view.mode() === 'account') {
+            view.open('signin');
+          }
+          return;
+        }
+        if (event.user === null) {
+          return;
+        }
+        user = event.user;
+        view.setAccount(event.user);
+        if (event.type === 'password-recovery') {
+          view.open('new-password');
+          return;
+        }
+        if (event.type === 'signed-in' && view.isOpen() && (view.mode() === 'signin' || view.mode() === 'signup')) {
+          view.close();
+        }
+      });
+
+      void auth.getSession().then((current) => {
+        if (started && user === null && current !== null) {
+          user = current;
+          view.setAccount(current);
+        }
+      });
+    },
+
+    stop() {
+      if (!started) {
+        return;
+      }
+      started = false;
+      request += 1;
+      for (const stop of stops.splice(0)) {
+        stop();
+      }
+      if (stopAuth !== null) {
+        stopAuth();
+        stopAuth = null;
+      }
+    },
+  };
+
+  return app;
+}

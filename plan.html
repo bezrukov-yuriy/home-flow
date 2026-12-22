@@ -70,13 +70,19 @@
           </button>
         </div>
 
-        <div class="toolbar" role="group" aria-label="Конфигурация">
+        <div class="topbar-actions">
+          <span id="account-status" class="account-status" role="status" hidden>
+            <span id="account-status-icon" class="account-status-icon" aria-hidden="true"></span>
+            <span id="account-status-label" class="visually-hidden"></span>
+          </span>
           <button
-            id="config-save"
-            class="icon-button"
+            id="account-button"
+            class="icon-button account-button"
             type="button"
-            aria-label="Сохранить конфигурацию в файл"
-            title="Сохранить конфигурацию в файл"
+            aria-haspopup="dialog"
+            aria-controls="auth-dialog"
+            aria-label="Войти"
+            title="Войти"
           >
             <svg
               class="icon"
@@ -91,36 +97,64 @@
               aria-hidden="true"
               focusable="false"
             >
-              <path d="M12 4v11" />
-              <path d="m7 10 5 5 5-5" />
-              <path d="M4 19h16" />
+              <circle cx="12" cy="8" r="4" />
+              <path d="M4 20c0-3.3 3.6-6 8-6s8 2.7 8 6" />
             </svg>
+            <span id="account-email" class="account-email">Войти</span>
           </button>
-          <button
-            id="config-load"
-            class="icon-button"
-            type="button"
-            aria-label="Загрузить конфигурацию из файла"
-            title="Загрузить конфигурацию из файла"
-          >
-            <svg
-              class="icon"
-              viewBox="0 0 24 24"
-              width="20"
-              height="20"
-              fill="none"
-              stroke="currentColor"
-              stroke-width="2"
-              stroke-linecap="round"
-              stroke-linejoin="round"
-              aria-hidden="true"
-              focusable="false"
+
+          <div class="toolbar" role="group" aria-label="Конфигурация">
+            <button
+              id="config-save"
+              class="icon-button"
+              type="button"
+              aria-label="Сохранить конфигурацию в файл"
+              title="Сохранить конфигурацию в файл"
             >
-              <path d="M12 15V4" />
-              <path d="m7 9 5-5 5 5" />
-              <path d="M4 19h16" />
-            </svg>
-          </button>
+              <svg
+                class="icon"
+                viewBox="0 0 24 24"
+                width="20"
+                height="20"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="2"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                aria-hidden="true"
+                focusable="false"
+              >
+                <path d="M12 4v11" />
+                <path d="m7 10 5 5 5-5" />
+                <path d="M4 19h16" />
+              </svg>
+            </button>
+            <button
+              id="config-load"
+              class="icon-button"
+              type="button"
+              aria-label="Загрузить конфигурацию из файла"
+              title="Загрузить конфигурацию из файла"
+            >
+              <svg
+                class="icon"
+                viewBox="0 0 24 24"
+                width="20"
+                height="20"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="2"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                aria-hidden="true"
+                focusable="false"
+              >
+                <path d="M12 15V4" />
+                <path d="m7 9 5-5 5 5" />
+                <path d="M4 19h16" />
+              </svg>
+            </button>
+          </div>
         </div>
       </div>
 
@@ -229,6 +263,67 @@
         <div id="shopping-issues" class="issues" role="status" hidden></div>
       </section>
     </main>
+
+    <dialog id="auth-dialog" class="auth-dialog" aria-labelledby="auth-title">
+      <div class="auth-dialog-body">
+        <h2 id="auth-title" class="auth-title">Вход</h2>
+        <p id="auth-intro" class="auth-intro"></p>
+
+        <form id="auth-form" class="auth-form" novalidate>
+          <div id="auth-email-field" class="auth-field">
+            <label for="auth-email">Email</label>
+            <input
+              id="auth-email"
+              name="email"
+              type="email"
+              inputmode="email"
+              autocomplete="email"
+              autocapitalize="off"
+              spellcheck="false"
+            />
+          </div>
+          <div id="auth-password-field" class="auth-field">
+            <label for="auth-password" id="auth-password-label">Пароль</label>
+            <input id="auth-password" name="password" type="password" autocomplete="current-password" />
+            <p id="auth-password-hint" class="auth-hint"></p>
+          </div>
+          <p id="auth-message" class="auth-message" role="alert" hidden></p>
+          <button id="auth-submit" class="auth-button auth-button-primary" type="submit">Войти</button>
+        </form>
+
+        <div id="auth-account" class="auth-account" hidden>
+          <p class="auth-intro">
+            Вы вошли как <span id="auth-account-email" class="auth-account-email"></span>. Данные браузера
+            синхронизируются с облаком автоматически.
+          </p>
+          <p id="auth-account-status" class="auth-intro" role="status"></p>
+          <p id="auth-account-error" class="auth-message auth-message-warning" hidden></p>
+          <div class="auth-actions">
+            <button id="auth-retry" class="auth-button" type="button" hidden>Повторить</button>
+            <button id="auth-signout" class="auth-button" type="button">Выйти</button>
+          </div>
+        </div>
+
+        <div id="auth-conflict" class="auth-conflict" hidden>
+          <div class="auth-choice">
+            <button id="auth-conflict-cloud" class="auth-button" type="button">Загрузить данные из облака</button>
+            <p class="auth-hint">Расписание, задачи и покупки этого браузера будут заменены облачными.</p>
+          </div>
+          <div class="auth-choice">
+            <button id="auth-conflict-local" class="auth-button" type="button">Сохранить данные браузера в облако</button>
+            <p class="auth-hint">Облачные данные будут заменены теми, что сейчас в этом браузере.</p>
+          </div>
+          <p class="auth-hint">
+            Если закрыть окно, ничего не изменится: данные браузера останутся на месте и сохранятся в облако при
+            следующем изменении.
+          </p>
+        </div>
+
+        <nav id="auth-links" class="auth-links" aria-label="Вход и регистрация"></nav>
+
+        <button id="auth-close" class="auth-close" type="button" aria-label="Закрыть">×</button>
+      </div>
+    </dialog>
 
     <script type="module" src="/src/main.ts"></script>
   </body>

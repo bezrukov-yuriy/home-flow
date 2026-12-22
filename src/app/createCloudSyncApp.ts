@@ -1,0 +1,285 @@
+import { resolveSyncConflict, syncErrorMessage } from '../domain/cloudSync';
+import { buildConfigObject, readConfigValues } from '../domain/config';
+import type { AuthUser, ServiceError, SyncStatus } from '../domain/types';
+import type { AuthService } from '../services/authService';
+import type { Clock } from '../services/clock';
+import type { CloudConfigService } from '../services/cloudConfigService';
+import type { KeyValueStorage, StorageChanges } from '../services/storage';
+import type { Ticker } from '../services/ticker';
+import type { CloudSyncView } from '../ui/cloudSyncView';
+
+/** Отложенное сохранение: изменения копятся, пока пользователь вводит текст, и уходят одним запросом. */
+export const CLOUD_SYNC_DELAY_MS = 1_500;
+
+/** Пояснения к ошибкам облачной синхронизации. */
+export const CLOUD_SYNC_MESSAGES = {
+  /** Хранилище браузера недоступно: прочитать данные для облака нельзя. */
+  storageUnavailable: 'Хранилище недоступно: данные не сохранились в облако',
+  /** Хранилище браузера недоступно: облачные данные в него не записаны. */
+  notWritten: 'Хранилище недоступно: данные из облака не загружены',
+  /** Облако вернуло не конфигурацию этого приложения. */
+  unreadable: 'Данные в облаке не читаются: данные браузера не изменены',
+} as const;
+
+/** Зависимости для создания приложения облачной синхронизации. */
+export interface CloudSyncAppDependencies {
+  /** Ключи хранилища, входящие в конфигурацию; изменения прочих ключей синхронизацию не запускают. */
+  readonly keys: readonly string[];
+  /** Хранилище браузера: источник данных для облака и приёмник облачных данных. */
+  readonly storage: KeyValueStorage;
+  /** Сигнал «данные изменились» — записи в хранилище браузера (StorageChanges). */
+  readonly changes: StorageChanges;
+  readonly auth: AuthService;
+  readonly cloud: CloudConfigService;
+  readonly clock: Clock;
+  /** Отложенное сохранение: новое расписание заменяет прежнее. */
+  readonly ticker: Ticker;
+  readonly view: CloudSyncView;
+  /** Вызывается после записи облачной конфигурации в хранилище: приложения вкладок перечитывают его. */
+  readonly onApplied: () => void;
+}
+
+/** Приложение облачной синхронизации. */
+export interface CloudSyncApp {
+  start(): void;
+  stop(): void;
+  /** Повторяет неудачное действие: сверку с облаком после входа или сохранение изменений. */
+  retry(): void;
+}
+
+/**
+ * Создаёт приложение облачной синхронизации.
+ *
+ * Принцип offline-first: приложение сразу работает с хранилищем браузера, облако — его зеркало.
+ * Приложение ничего не знает о Supabase: аккаунт и облако — интерфейсы AuthService и CloudConfigService,
+ * вопрос пользователю и индикатор — CloudSyncView.
+ *
+ * После входа данные браузера сверяются с облаком (resolveSyncConflict): пустая сторона заполняется
+ * данными непустой, при расхождении выбирает пользователь. Дальше каждая запись в хранилище по ключам
+ * конфигурации запускает отложенное сохранение всего снимка данных. При выходе данные браузера
+ * остаются — приложение продолжает работать с ними без аккаунта.
+ */
+export function createCloudSyncApp(deps: CloudSyncAppDependencies): CloudSyncApp {
+  let started = false;
+  /** Номер сеанса: результат запроса прежнего сеанса или остановленного приложения игнорируется. */
+  let session = 0;
+  let user: AuthUser | null = null;
+  /** Данные после входа сверены с облаком: изменения можно сохранять. */
+  let ready = false;
+  /** Есть изменения, которых нет в облаке. */
+  let dirty = false;
+  /** Запрос сохранения в полёте. */
+  let saving = false;
+  /** Приложение само записывает облачные данные в хранилище — это не изменение пользователя. */
+  let applying = false;
+  let stopAuth: (() => void) | null = null;
+  let stopChanges: (() => void) | null = null;
+
+  function show(status: SyncStatus, error: string | null = null): void {
+    deps.view.setStatus(status);
+    deps.view.setError(error);
+  }
+
+  /** Неудачный ответ облака: нет сети или сбой. */
+  function showCloudFailure(error: ServiceError): void {
+    show(error.network ? 'offline' : 'error', syncErrorMessage(error));
+  }
+
+  /** Пользователь вышел: отправка в облако останавливается, данные браузера остаются. */
+  function signedOut(): void {
+    session += 1;
+    user = null;
+    ready = false;
+    dirty = false;
+    saving = false;
+    deps.ticker.cancel();
+    deps.view.setAccount(null);
+    show('idle');
+  }
+
+  /** Сохраняет снимок данных браузера в облако. */
+  async function save(): Promise<void> {
+    if (!started || user === null || !ready || saving) {
+      return;
+    }
+    const current = session;
+    const stored = deps.storage.readAll(deps.keys);
+    if (stored === null) {
+      dirty = true;
+      show('error', CLOUD_SYNC_MESSAGES.storageUnavailable);
+      return;
+    }
+
+    saving = true;
+    dirty = false;
+    show('syncing');
+    const result = await deps.cloud.saveUserConfig(user.id, buildConfigObject(stored, deps.clock.now()));
+    if (!started || current !== session) {
+      return;
+    }
+    saving = false;
+
+    // Пока шёл запрос, данные изменились: сохраняем заново, статус остаётся «Синхронизация…».
+    if (dirty) {
+      deps.ticker.schedule(() => {
+        void save();
+      }, CLOUD_SYNC_DELAY_MS);
+      return;
+    }
+    if (result.ok) {
+      show('synced');
+      return;
+    }
+    dirty = true;
+    showCloudFailure(result.error);
+  }
+
+  /** Запись в хранилище по ключу конфигурации: отложенное сохранение. */
+  function onChange(key: string): void {
+    if (applying || user === null || !ready || !deps.keys.includes(key)) {
+      return;
+    }
+    dirty = true;
+    show('syncing');
+    deps.ticker.schedule(() => {
+      void save();
+    }, CLOUD_SYNC_DELAY_MS);
+  }
+
+  /** Пользователь вошёл: сверяет данные браузера с облаком и наводит порядок. */
+  async function syncAfterSignIn(signedIn: AuthUser): Promise<void> {
+    const current = ++session;
+    user = signedIn;
+    ready = false;
+    dirty = false;
+    saving = false;
+    deps.ticker.cancel();
+    deps.view.setAccount(signedIn);
+    // Пока данные сверяются с облаком, видно, что синхронизация идёт, а не уже закончилась.
+    show('syncing');
+
+    const fetched = await deps.cloud.fetchUserConfig(signedIn.id);
+    if (!started || current !== session) {
+      return;
+    }
+    if (!fetched.ok) {
+      // Облако недоступно: данные браузера не трогаем и ничего не отправляем, пока не сверимся.
+      showCloudFailure(fetched.error);
+      return;
+    }
+    const cloud = fetched.config === null ? null : readConfigValues(fetched.config, deps.keys);
+    if (cloud !== null && !cloud.ok) {
+      show('error', CLOUD_SYNC_MESSAGES.unreadable);
+      return;
+    }
+    const local = deps.storage.readAll(deps.keys);
+    if (local === null) {
+      show('error', CLOUD_SYNC_MESSAGES.storageUnavailable);
+      return;
+    }
+
+    const cloudValues = cloud === null ? null : cloud.values;
+    let action = resolveSyncConflict(deps.keys, local, cloudValues);
+    if (action === 'ask') {
+      const choice = await deps.view.askConflict();
+      if (!started || current !== session) {
+        return;
+      }
+      action = choice === null ? 'none' : choice === 'cloud' ? 'download' : 'upload';
+    }
+
+    ready = true;
+    if (action === 'upload') {
+      dirty = true;
+      await save();
+      return;
+    }
+    show('idle');
+    if (action === 'none' || cloudValues === null) {
+      return;
+    }
+
+    applying = true;
+    const written = deps.storage.writeAll(cloudValues);
+    applying = false;
+    if (!written) {
+      ready = false;
+      show('error', CLOUD_SYNC_MESSAGES.notWritten);
+      return;
+    }
+    deps.onApplied();
+  }
+
+  const app: CloudSyncApp = {
+    start() {
+      if (started) {
+        return;
+      }
+      started = true;
+
+      // Исходное состояние: никто не вошёл, ничего не сохраняется.
+      signedOut();
+
+      stopAuth = deps.auth.onAuthStateChange((event) => {
+        if (event.type === 'signed-out') {
+          signedOut();
+          return;
+        }
+        // token-refreshed: пользователь тот же, делать ничего не нужно.
+        // Повторное событие того же пользователя игнорируется: сеанс уже обрабатывается.
+        if (
+          (event.type === 'signed-in' || event.type === 'password-recovery') &&
+          event.user !== null &&
+          event.user.id !== user?.id
+        ) {
+          void syncAfterSignIn(event.user);
+        }
+      });
+      stopChanges = deps.changes.subscribe(onChange);
+
+      void deps.auth.getSession().then((current) => {
+        // Событие входа могло прийти раньше ответа: тогда сеанс уже обрабатывается.
+        if (started && current !== null && user === null) {
+          void syncAfterSignIn(current);
+        }
+      });
+    },
+    stop() {
+      if (!started) {
+        return;
+      }
+      started = false;
+      session += 1;
+      ready = false;
+      saving = false;
+      deps.ticker.cancel();
+
+      if (stopAuth !== null) {
+        stopAuth();
+        stopAuth = null;
+      }
+      if (stopChanges !== null) {
+        stopChanges();
+        stopChanges = null;
+      }
+    },
+    retry() {
+      if (!started || user === null) {
+        return;
+      }
+      if (!ready) {
+        // Сверка с облаком после входа не удалась: начинаем её заново.
+        void syncAfterSignIn(user);
+        return;
+      }
+      if (saving) {
+        return;
+      }
+      deps.ticker.cancel();
+      dirty = true;
+      void save();
+    },
+  };
+
+  return app;
+}

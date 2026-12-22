@@ -1,4 +1,5 @@
 import { copyFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { defineConfig } from 'vitest/config';
 import { viteSingleFile } from 'vite-plugin-singlefile';
@@ -7,14 +8,18 @@ import type { Plugin } from 'vite';
 /**
  * Копирует собранный plan.html в index.html, чтобы приложение открывалось
  * и по корню сайта — на любом статичном сервере и хостинге.
+ * Берёт каталог сборки из параметров Vite: работает и с нестандартным --outDir.
  */
 function emitIndexCopy(): Plugin {
-  const distDir = new URL('./dist/', import.meta.url);
   return {
     name: 'home-flow:emit-index-copy',
     apply: 'build',
-    closeBundle() {
-      copyFileSync(fileURLToPath(new URL('plan.html', distDir)), fileURLToPath(new URL('index.html', distDir)));
+    writeBundle(options) {
+      if (options.dir === undefined) {
+        return;
+      }
+      const page = join(options.dir, 'plan.html');
+      copyFileSync(page, join(options.dir, 'index.html'));
     },
   };
 }

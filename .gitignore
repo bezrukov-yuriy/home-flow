@@ -2,5 +2,11 @@
 # на GitHub Pages её собирает workflow .github/workflows/deploy.yml
 node_modules/
 coverage/
+todo/
 *.log
 .DS_Store
+
+# Локальные настройки сборки: адрес и ключ проекта Supabase (образец — .env.example)
+.env
+.env.*
+!.env.example

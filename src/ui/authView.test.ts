@@ -1,0 +1,489 @@
+import { readFileSync } from 'node:fs';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { SyncStatus } from '../domain/types';
+import { AUTH_MODES, AUTH_SUBMIT_LABELS, createAuthView } from './authView';
+import type { AuthInput, AuthView, AuthViewElements } from './authView';
+
+const ALICE = { id: 'user-alice', email: 'alice@example.test' };
+
+/** Разметка настоящей страницы: <main> с кнопкой аккаунта и <dialog> — окно аккаунта. */
+function loadPageMarkup(): void {
+  // В happy-dom import.meta.url — не файловый адрес, путь берётся от корня проекта.
+  const html = readFileSync('plan.html', 'utf8');
+  const main = /<main>[\s\S]*<\/main>/.exec(html)?.[0] ?? '';
+  const dialog = /<dialog[\s\S]*<\/dialog>/.exec(html)?.[0] ?? '';
+  document.body.innerHTML = main + dialog;
+}
+
+function element<T extends HTMLElement>(id: string, constructor: { new (): T }): T {
+  const found = document.getElementById(id);
+  if (!(found instanceof constructor)) {
+    throw new Error(`в разметке страницы нет элемента #${id}`);
+  }
+  return found;
+}
+
+function elements(): AuthViewElements {
+  return {
+    dialog: element('auth-dialog', HTMLDialogElement),
+    accountButton: element('account-button', HTMLButtonElement),
+    accountStatus: element('account-status', HTMLElement),
+  };
+}
+
+describe('createAuthView', () => {
+  let view: AuthView;
+  let dialog: HTMLDialogElement;
+  let accountButton: HTMLButtonElement;
+  let accountStatus: HTMLElement;
+
+  const field = (id: string): HTMLElement => element(id, HTMLElement);
+
+  function linkLabels(): string[] {
+    return [...element('auth-links', HTMLElement).querySelectorAll('button')].map((button) => button.textContent ?? '');
+  }
+
+  function fill(email: string, password: string): void {
+    element('auth-email', HTMLInputElement).value = email;
+    element('auth-password', HTMLInputElement).value = password;
+  }
+
+  function submitForm(): void {
+    element('auth-form', HTMLFormElement).requestSubmit();
+  }
+
+  beforeEach(() => {
+    loadPageMarkup();
+    ({ dialog, accountButton, accountStatus } = elements());
+    view = createAuthView(elements());
+  });
+
+  afterEach(() => {
+    document.body.innerHTML = '';
+  });
+
+  it('is built from the page markup; a missing element is named in the error', () => {
+    expect(view.isOpen()).toBe(false);
+    expect(view.mode()).toBe('signin');
+
+    document.getElementById('auth-email')?.remove();
+    expect(() => createAuthView(elements())).toThrow('#auth-email');
+  });
+
+  describe('account button and status indicator', () => {
+    it('without an account the button offers to sign in and the indicator is hidden', () => {
+      expect(field('account-email').textContent).toBe('Войти');
+      expect(accountButton.getAttribute('aria-label')).toBe('Войти');
+      expect(accountButton.getAttribute('aria-haspopup')).toBe('dialog');
+      expect(accountStatus.hidden).toBe(true);
+    });
+
+    it('with an account the button shows the address and the indicator the status', () => {
+      view.setAccount(ALICE);
+
+      expect(field('account-email').textContent).toBe('alice@example.test');
+      expect(accountButton.getAttribute('aria-label')).toBe('Аккаунт: alice@example.test');
+      expect(accountButton.title).toBe('Аккаунт: alice@example.test');
+      expect(accountStatus.hidden).toBe(false);
+      expect(accountStatus.dataset['status']).toBe('idle');
+      expect(field('account-status-icon').textContent).toBe('☁');
+      expect(field('account-status-label').textContent).toBe('Синхронизация включена');
+    });
+
+    it('every status has its own icon and full text for screen readers and the tooltip', () => {
+      view.setAccount(ALICE);
+
+      const expected: readonly (readonly [SyncStatus, string, string])[] = [
+        ['syncing', '⟳', 'Синхронизация…'],
+        ['synced', '✓', 'Сохранено в облако'],
+        ['error', '⚠', 'Ошибка синхронизации'],
+        ['offline', '⚠', 'Нет сети: изменения сохранены в браузере'],
+      ];
+      for (const [status, icon, label] of expected) {
+        view.setStatus(status);
+        expect(accountStatus.dataset['status']).toBe(status);
+        expect(field('account-status-icon').textContent).toBe(icon);
+        expect(field('account-status-label').textContent).toBe(label);
+        expect(accountStatus.title).toBe(label);
+      }
+    });
+
+    it('an error text replaces the status text until it is cleared', () => {
+      view.setAccount(ALICE);
+      view.setStatus('error');
+
+      view.setError('Данные в облаке не читаются: данные браузера не изменены');
+
+      expect(field('account-status-label').textContent).toBe('Данные в облаке не читаются: данные браузера не изменены');
+      expect(accountStatus.title).toBe('Данные в облаке не читаются: данные браузера не изменены');
+
+      view.setError(null);
+
+      expect(field('account-status-label').textContent).toBe('Ошибка синхронизации');
+    });
+
+    it('no network keeps its own status text: the data is safe in the browser', () => {
+      view.setAccount(ALICE);
+      view.setStatus('offline');
+
+      view.setError('Нет соединения с сервером');
+
+      expect(field('account-status-label').textContent).toBe('Нет сети: изменения сохранены в браузере');
+      expect(field('auth-account-error').textContent).toBe('Нет соединения с сервером');
+      expect(field('auth-retry').hidden).toBe(false);
+    });
+
+    it('signing out returns the button to «Войти» and hides the indicator', () => {
+      view.setAccount(ALICE);
+      view.setAccount(null);
+
+      expect(field('account-email').textContent).toBe('Войти');
+      expect(accountStatus.hidden).toBe(true);
+    });
+
+    it('the account button reports a click', () => {
+      const listener = vi.fn();
+      view.onOpen(listener);
+
+      accountButton.click();
+      expect(listener).toHaveBeenCalledTimes(1);
+
+      view.onOpen(listener)();
+      accountButton.click();
+      expect(listener).toHaveBeenCalledTimes(1);
+    });
+  });
+
+  describe('modes', () => {
+    it('sign-in: email and current password, links to sign-up and reset', () => {
+      view.open('signin');
+
+      expect(view.isOpen()).toBe(true);
+      expect(dialog.open).toBe(true);
+      expect(field('auth-title').textContent).toBe('Вход');
+      expect(field('auth-email-field').hidden).toBe(false);
+      expect(field('auth-password-field').hidden).toBe(false);
+      expect(field('auth-password-label').textContent).toBe('Пароль');
+      expect(element('auth-password', HTMLInputElement).autocomplete).toBe('current-password');
+      expect(field('auth-submit').textContent).toBe(AUTH_SUBMIT_LABELS.signin);
+      expect(linkLabels()).toEqual(['Регистрация', 'Забыли пароль?']);
+      expect(element('auth-email', HTMLInputElement).autocomplete).toBe('email');
+      expect(element('auth-email', HTMLInputElement).type).toBe('email');
+      expect(document.activeElement).toBe(element('auth-email', HTMLInputElement));
+    });
+
+    it('sign-up: a new password with the minimum length, a link back to sign-in', () => {
+      view.open('signup');
+
+      expect(field('auth-title').textContent).toBe('Регистрация');
+      expect(field('auth-password-label').textContent).toBe('Пароль');
+      expect(element('auth-password', HTMLInputElement).autocomplete).toBe('new-password');
+      expect(field('auth-password-hint').textContent).toBe('Минимум 6 символов');
+      expect(field('auth-submit').textContent).toBe(AUTH_SUBMIT_LABELS.signup);
+      expect(linkLabels()).toEqual(['Войти']);
+    });
+
+    it('reset: only the address, a link back to sign-in', () => {
+      view.open('reset');
+
+      expect(field('auth-title').textContent).toBe('Восстановление пароля');
+      expect(field('auth-email-field').hidden).toBe(false);
+      expect(field('auth-password-field').hidden).toBe(true);
+      expect(field('auth-submit').textContent).toBe(AUTH_SUBMIT_LABELS.reset);
+      expect(linkLabels()).toEqual(['Вернуться ко входу']);
+    });
+
+    it('new password: only the password, no links', () => {
+      view.open('new-password');
+
+      expect(field('auth-title').textContent).toBe('Новый пароль');
+      expect(field('auth-email-field').hidden).toBe(true);
+      expect(field('auth-password-field').hidden).toBe(false);
+      expect(field('auth-password-label').textContent).toBe('Новый пароль');
+      expect(element('auth-password', HTMLInputElement).autocomplete).toBe('new-password');
+      expect(field('auth-submit').textContent).toBe(AUTH_SUBMIT_LABELS['new-password']);
+      expect(linkLabels()).toEqual([]);
+      expect(field('auth-links').hidden).toBe(true);
+      expect(document.activeElement).toBe(element('auth-password', HTMLInputElement));
+    });
+
+    it('every mode has a title, and the form modes are exactly those with fields', () => {
+      const modes = Object.keys(AUTH_MODES);
+      expect(modes.sort()).toEqual(['account', 'conflict', 'new-password', 'reset', 'signin', 'signup']);
+      for (const [mode, spec] of Object.entries(AUTH_MODES)) {
+        expect(spec.title.length, mode).toBeGreaterThan(0);
+        expect(spec.email || spec.password !== null, mode).toBe(spec.form !== null);
+      }
+    });
+
+    it('links switch the mode inside the open window', () => {
+      view.open('signin');
+
+      element('auth-links', HTMLElement).querySelector('button')?.click();
+      expect(view.mode()).toBe('signup');
+      expect(dialog.open).toBe(true);
+
+      element('auth-links', HTMLElement).querySelector('button')?.click();
+      expect(view.mode()).toBe('signin');
+
+      element('auth-links', HTMLElement).querySelectorAll('button')[1]?.click();
+      expect(view.mode()).toBe('reset');
+    });
+
+    it('changing the mode clears the password and the message', () => {
+      view.open('signin');
+      fill('alice@example.test', 'secret-1');
+      view.setFormMessage({ kind: 'warning', text: 'Неверный email или пароль' });
+
+      view.open('reset');
+
+      expect(element('auth-password', HTMLInputElement).value).toBe('');
+      expect(field('auth-message').hidden).toBe(true);
+      expect(element('auth-email', HTMLInputElement).value).toBe('alice@example.test');
+    });
+
+    it('account mode: the form gives way to the account block with the address, status and sign-out', () => {
+      view.setAccount(ALICE);
+      view.setStatus('synced');
+      view.setError('Хранилище недоступно');
+
+      view.open('account');
+
+      expect(field('auth-form').hidden).toBe(true);
+      expect(field('auth-account').hidden).toBe(false);
+      expect(field('auth-conflict').hidden).toBe(true);
+      expect(field('auth-title').textContent).toBe('Аккаунт');
+      expect(field('auth-account-email').textContent).toBe('alice@example.test');
+      expect(field('auth-account-status').textContent).toBe('Сохранено в облако');
+      expect(field('auth-account-error').textContent).toBe('Хранилище недоступно');
+      expect(field('auth-account-error').hidden).toBe(false);
+      expect(field('auth-retry').hidden).toBe(false);
+    });
+
+    it('account mode follows later changes of the account and status', () => {
+      view.setAccount(ALICE);
+      view.open('account');
+
+      view.setStatus('error');
+      view.setError(null);
+      expect(field('auth-account-status').textContent).toBe('Ошибка синхронизации');
+      expect(field('auth-account-error').hidden).toBe(true);
+      expect(field('auth-retry').hidden).toBe(true);
+
+      view.setAccount({ id: 'user-bob', email: 'bob@example.test' });
+      expect(field('auth-account-email').textContent).toBe('bob@example.test');
+    });
+
+    it('account mode without an account shows no address and no «Повторить»', () => {
+      view.open('account');
+
+      expect(field('auth-account-email').textContent).toBe('');
+      expect(field('auth-retry').hidden).toBe(true);
+    });
+  });
+
+  describe('form', () => {
+    it('a submit reports the mode and the fields: the address trimmed, the password as typed', () => {
+      const listener = vi.fn<(input: AuthInput) => void>();
+      view.onSubmit(listener);
+      view.open('signup');
+      fill('  alice@example.test  ', ' secret-1 ');
+
+      submitForm();
+
+      expect(listener).toHaveBeenCalledTimes(1);
+      expect(listener).toHaveBeenCalledWith({ mode: 'signup', email: 'alice@example.test', password: ' secret-1 ' });
+    });
+
+    it('the password does not stay in the field after a submit', () => {
+      view.onSubmit(vi.fn<(input: AuthInput) => void>());
+      view.open('signin');
+      fill('alice@example.test', 'secret-1');
+
+      submitForm();
+
+      expect(element('auth-password', HTMLInputElement).value).toBe('');
+      expect(element('auth-email', HTMLInputElement).value).toBe('alice@example.test');
+    });
+
+    it('while busy the submit button is disabled and the form is not reported', () => {
+      const listener = vi.fn<(input: AuthInput) => void>();
+      view.onSubmit(listener);
+      view.open('signin');
+      view.setBusy(true);
+      expect(element('auth-submit', HTMLButtonElement).disabled).toBe(true);
+
+      fill('alice@example.test', 'secret-1');
+      submitForm();
+      expect(listener).not.toHaveBeenCalled();
+
+      view.setBusy(false);
+      expect(element('auth-submit', HTMLButtonElement).disabled).toBe(false);
+      submitForm();
+      expect(listener).toHaveBeenCalledTimes(1);
+    });
+
+    it('nothing is reported while the form is hidden', () => {
+      const listener = vi.fn<(input: AuthInput) => void>();
+      view.onSubmit(listener);
+
+      view.open('conflict');
+      submitForm();
+
+      expect(listener).not.toHaveBeenCalled();
+    });
+
+    it('a message is shown with its kind; null hides it', () => {
+      view.open('signin');
+
+      view.setFormMessage({ kind: 'warning', text: 'Неверный email или пароль' });
+      const message = field('auth-message');
+      expect(message.hidden).toBe(false);
+      expect(message.textContent).toBe('Неверный email или пароль');
+      expect(message.className).toBe('auth-message auth-message-warning');
+      expect(message.getAttribute('role')).toBe('alert');
+
+      view.setFormMessage({ kind: 'info', text: 'Ссылка отправлена' });
+      expect(message.className).toBe('auth-message auth-message-info');
+
+      view.setFormMessage(null);
+      expect(message.hidden).toBe(true);
+      expect(message.textContent).toBe('');
+    });
+  });
+
+  describe('closing', () => {
+    it('the close button closes the window and clears the password', () => {
+      view.open('signin');
+      fill('alice@example.test', 'secret-1');
+
+      element('auth-close', HTMLButtonElement).click();
+
+      expect(view.isOpen()).toBe(false);
+      expect(element('auth-password', HTMLInputElement).value).toBe('');
+    });
+
+    it('a click on the backdrop closes, a click inside the window does not', () => {
+      view.open('signin');
+      field('auth-title').click();
+      expect(view.isOpen()).toBe(true);
+
+      dialog.click();
+      expect(view.isOpen()).toBe(false);
+    });
+
+    it('the browser closing the window (Esc) clears the password and the busy state', () => {
+      view.open('signin');
+      view.setBusy(true);
+      fill('alice@example.test', 'secret-1');
+
+      dialog.close();
+
+      expect(view.isOpen()).toBe(false);
+      expect(element('auth-password', HTMLInputElement).value).toBe('');
+      expect(element('auth-submit', HTMLButtonElement).disabled).toBe(false);
+    });
+
+    it('close() on a closed window changes nothing', () => {
+      view.close();
+      expect(view.isOpen()).toBe(false);
+    });
+  });
+
+  describe('askConflict', () => {
+    it('opens the question with two choices and resolves with the one chosen', async () => {
+      const question = view.askConflict();
+
+      expect(view.mode()).toBe('conflict');
+      expect(field('auth-conflict').hidden).toBe(false);
+      expect(field('auth-form').hidden).toBe(true);
+      expect(field('auth-conflict-cloud').textContent).toBe('Загрузить данные из облака');
+      expect(field('auth-conflict-local').textContent).toBe('Сохранить данные браузера в облако');
+      expect(field('auth-links').hidden).toBe(true);
+      expect(document.activeElement).toBe(element('auth-conflict-cloud', HTMLButtonElement));
+
+      field('auth-conflict-local').click();
+
+      await expect(question).resolves.toBe('local');
+      expect(view.isOpen()).toBe(false);
+    });
+
+    it('resolves with the cloud choice', async () => {
+      const question = view.askConflict();
+
+      field('auth-conflict-cloud').click();
+
+      await expect(question).resolves.toBe('cloud');
+    });
+
+    it('a closed window answers null', async () => {
+      const question = view.askConflict();
+
+      dialog.close();
+
+      await expect(question).resolves.toBeNull();
+    });
+
+    it('switching the window to another mode answers null', async () => {
+      const question = view.askConflict();
+
+      view.open('signin');
+
+      await expect(question).resolves.toBeNull();
+      expect(view.mode()).toBe('signin');
+    });
+
+    it('a new question replaces the old one: the old answers null', async () => {
+      const first = view.askConflict();
+      const second = view.askConflict();
+
+      await expect(first).resolves.toBeNull();
+      field('auth-conflict-cloud').click();
+      await expect(second).resolves.toBe('cloud');
+    });
+
+    it('the question opens over an open window and after a new question the window is open again', async () => {
+      view.open('signin');
+
+      const question = view.askConflict();
+      expect(view.isOpen()).toBe(true);
+
+      field('auth-conflict-cloud').click();
+      await expect(question).resolves.toBe('cloud');
+
+      const again = view.askConflict();
+      expect(view.isOpen()).toBe(true);
+      field('auth-conflict-local').click();
+      await expect(again).resolves.toBe('local');
+    });
+  });
+
+  describe('account actions', () => {
+    it('«Выйти» and «Повторить» report their clicks', () => {
+      const signOut = vi.fn();
+      const retry = vi.fn();
+      view.onSignOut(signOut);
+      view.onRetry(retry);
+
+      element('auth-signout', HTMLButtonElement).click();
+      element('auth-retry', HTMLButtonElement).click();
+
+      expect(signOut).toHaveBeenCalledTimes(1);
+      expect(retry).toHaveBeenCalledTimes(1);
+
+      view.onSignOut(signOut)();
+      view.onRetry(retry)();
+      element('auth-signout', HTMLButtonElement).click();
+      element('auth-retry', HTMLButtonElement).click();
+      expect(signOut).toHaveBeenCalledTimes(1);
+      expect(retry).toHaveBeenCalledTimes(1);
+    });
+  });
+
+  it('status updates while signed out do not show the indicator', () => {
+    view.setStatus('error');
+
+    expect(accountStatus.hidden).toBe(true);
+    expect(accountStatus.title).toBe('');
+  });
+});

@@ -198,6 +198,19 @@ describe('public/sw.js', () => {
     expect(worker.fetchMock).not.toHaveBeenCalled();
   });
 
+  it('fetch: requests to the Supabase cloud go straight to the network and are never cached', async () => {
+    const worker = startWorker();
+    const cloud = 'https://abcdefghijklmnop.supabase.co';
+
+    await expect(worker.fetch({ method: 'GET', url: `${cloud}/auth/v1/user` })).resolves.toBeUndefined();
+    await expect(worker.fetch({ method: 'GET', url: `${cloud}/rest/v1/user_configs?select=config` })).resolves.toBeUndefined();
+    await expect(worker.fetch({ method: 'POST', url: `${cloud}/rest/v1/user_configs` })).resolves.toBeUndefined();
+
+    expect(worker.fetchMock).not.toHaveBeenCalled();
+    expect(worker.caches.open).not.toHaveBeenCalled();
+    expect(worker.caches.stores.size).toBe(0);
+  });
+
   it('fetch: a cache hit answers from the cache and refreshes the copy in the background', async () => {
     const worker = startWorker();
     await worker.install();

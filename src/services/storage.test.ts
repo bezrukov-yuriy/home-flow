@@ -4,8 +4,10 @@ import {
   createKeyValueStorage,
   createScheduleStorage,
   createShoppingStorage,
+  createStorageChanges,
   createTabStorage,
   createTodoStorage,
+  createTrackedStorage,
 } from './storage';
 
 function createMemoryStorage(): Storage {
@@ -216,5 +218,135 @@ describe('createKeyValueStorage', () => {
 
     expect(bad.writeAll(new Map([['day-schedule', '[]']]))).toBe(false);
     expect(mem.getItem('day-schedule')).toBe('[]');
+  });
+});
+
+describe('createStorageChanges', () => {
+  it('notify calls every subscriber with the key; an unsubscribed listener is not called', () => {
+    const changes = createStorageChanges();
+    const first = vi.fn<(key: string) => void>();
+    const second = vi.fn<(key: string) => void>();
+    const stopFirst = changes.subscribe(first);
+    changes.subscribe(second);
+
+    changes.notify('todo-list');
+    stopFirst();
+    changes.notify('day-schedule');
+
+    expect(first.mock.calls).toEqual([['todo-list']]);
+    expect(second.mock.calls).toEqual([['todo-list'], ['day-schedule']]);
+  });
+
+  it('unsubscribe is safe to call twice and with no subscribers notify does nothing', () => {
+    const changes = createStorageChanges();
+    const listener = vi.fn<(key: string) => void>();
+    const stop = changes.subscribe(listener);
+
+    stop();
+    stop();
+    expect(() => changes.notify('x')).not.toThrow();
+    expect(listener).not.toHaveBeenCalled();
+  });
+
+  it('a listener that throws does not stop the other listeners', () => {
+    const changes = createStorageChanges();
+    const after = vi.fn<(key: string) => void>();
+    changes.subscribe(() => {
+      throw new Error('broken listener');
+    });
+    changes.subscribe(after);
+
+    expect(() => changes.notify('todo-list')).not.toThrow();
+    expect(after).toHaveBeenCalledWith('todo-list');
+  });
+});
+
+describe('createTrackedStorage', () => {
+  it('setItem writes through and reports the key; reads and length come from the inner storage', () => {
+    const mem = createMemoryStorage();
+    const changes = createStorageChanges();
+    const listener = vi.fn<(key: string) => void>();
+    changes.subscribe(listener);
+    const tracked = createTrackedStorage(mem, changes);
+
+    tracked.setItem('todo-list', '[]');
+
+    expect(mem.getItem('todo-list')).toBe('[]');
+    expect(tracked.getItem('todo-list')).toBe('[]');
+    expect(tracked.length).toBe(1);
+    expect(tracked.key(0)).toBe('todo-list');
+    expect(listener.mock.calls).toEqual([['todo-list']]);
+  });
+
+  it('reads, including a missing key, report nothing', () => {
+    const changes = createStorageChanges();
+    const listener = vi.fn<(key: string) => void>();
+    changes.subscribe(listener);
+    const tracked = createTrackedStorage(createMemoryStorage(), changes);
+
+    tracked.getItem('nothing');
+    tracked.key(0);
+
+    expect(listener).not.toHaveBeenCalled();
+  });
+
+  it('a failed setItem does not report', () => {
+    const mem = createMemoryStorage();
+    const original = mem.setItem.bind(mem);
+    const failing: Storage = {
+      ...mem,
+      setItem(key: string, value: string) {
+        original(key, value);
+        throw new Error('quota');
+      },
+    };
+    const changes = createStorageChanges();
+    const listener = vi.fn<(key: string) => void>();
+    changes.subscribe(listener);
+
+    expect(() => createTrackedStorage(failing, changes).setItem('x', 'y')).toThrow('quota');
+    expect(listener).not.toHaveBeenCalled();
+  });
+
+  it('removeItem reports an existing key and stays silent for a missing one', () => {
+    const mem = createMemoryStorage();
+    mem.setItem('todo-list', '[]');
+    const changes = createStorageChanges();
+    const listener = vi.fn<(key: string) => void>();
+    changes.subscribe(listener);
+    const tracked = createTrackedStorage(mem, changes);
+
+    tracked.removeItem('nothing');
+    tracked.removeItem('todo-list');
+
+    expect(mem.getItem('todo-list')).toBeNull();
+    expect(listener.mock.calls).toEqual([['todo-list']]);
+  });
+
+  it('clear reports every removed key', () => {
+    const mem = createMemoryStorage();
+    mem.setItem('a', '1');
+    mem.setItem('b', '2');
+    const changes = createStorageChanges();
+    const listener = vi.fn<(key: string) => void>();
+    changes.subscribe(listener);
+
+    createTrackedStorage(mem, changes).clear();
+
+    expect(mem.length).toBe(0);
+    expect(listener.mock.calls.map(([key]) => key).sort()).toEqual(['a', 'b']);
+  });
+
+  it('the per-key and multi-key storages over a tracked storage report every write', () => {
+    const mem = createMemoryStorage();
+    const changes = createStorageChanges();
+    const listener = vi.fn<(key: string) => void>();
+    changes.subscribe(listener);
+    const getStorage = () => createTrackedStorage(mem, changes);
+
+    createScheduleStorage('day-schedule', getStorage).save('[]');
+    createKeyValueStorage(getStorage).writeAll(new Map([['todo-list', '[]'], ['daily-list', '']]));
+
+    expect(listener.mock.calls).toEqual([['day-schedule'], ['todo-list'], ['daily-list']]);
   });
 });

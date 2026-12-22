@@ -1,0 +1,106 @@
+/**
+ * Облачная синхронизация: выбор между данными браузера и данными облака, подписи статусов.
+ * Чистая логика без DOM, хранилища и сети.
+ */
+import { configValuesEqual, EMPTY_STORED_TEXT } from './config';
+import { serviceErrorMessage } from './serviceError';
+import type { ServiceError, SyncStatus } from './types';
+
+/** Что делает приложение после входа, сравнив данные браузера с облачными. */
+export type SyncAction =
+  /** Данные совпадают или отсутствуют с обеих сторон. */
+  | 'none'
+  /** В браузере пусто: облачная конфигурация записывается в хранилище. */
+  | 'download'
+  /** В облаке пусто: данные браузера становятся облачной конфигурацией. */
+  | 'upload'
+  /** Обе стороны содержат разные данные: решает пользователь. */
+  | 'ask';
+
+/** Значение ключа, означающее «здесь ничего нет»: пустой текст (в том числе null) или пустой массив. */
+export function isStoredValueEmpty(text: string | null): boolean {
+  const value = (text ?? '').trim();
+  return value === '' || value === '[]';
+}
+
+/** Значение ключа в одном виде: пустое — пустой строкой, прочее — как есть. */
+function normalize(text: string | null): string {
+  const value = text ?? EMPTY_STORED_TEXT;
+  return isStoredValueEmpty(value) ? EMPTY_STORED_TEXT : value;
+}
+
+/** true, если по каждому ключу из keys ничего не сохранено. */
+export function isConfigEmpty(values: ReadonlyMap<string, string | null>, keys: readonly string[]): boolean {
+  return keys.every((key) => isStoredValueEmpty(values.get(key) ?? null));
+}
+
+/**
+ * true, если по всем ключам из keys значения совпадают — с точностью до порядка ключей
+ * внутри JSON и до формы пустого значения (пустой текст или пустой массив).
+ * Ключи вне keys не сравниваются.
+ */
+export function configValuesMatch(
+  keys: readonly string[],
+  a: ReadonlyMap<string, string | null>,
+  b: ReadonlyMap<string, string | null>,
+): boolean {
+  return keys.every((key) => {
+    const left = normalize(a.get(key) ?? null);
+    const right = normalize(b.get(key) ?? null);
+    return (left === EMPTY_STORED_TEXT && right === EMPTY_STORED_TEXT) || configValuesEqual(left, right);
+  });
+}
+
+/**
+ * Решает, что делать с данными после входа.
+ *
+ * local — значения хранилища браузера по ключам (null — хранилище недоступно: сравнивать нечего,
+ * ничего не меняется); cloud — значения облачной конфигурации (null — записи в облаке ещё нет).
+ *
+ * Правило одно: данные не теряются. Пустая сторона заполняется данными непустой; если данные
+ * есть с обеих сторон и они различаются, выбирает пользователь.
+ */
+export function resolveSyncConflict(
+  keys: readonly string[],
+  local: ReadonlyMap<string, string | null> | null,
+  cloud: ReadonlyMap<string, string> | null,
+): SyncAction {
+  if (local === null) {
+    return 'none';
+  }
+  if (cloud === null) {
+    return isConfigEmpty(local, keys) ? 'none' : 'upload';
+  }
+  if (configValuesMatch(keys, local, cloud)) {
+    return 'none';
+  }
+  if (isConfigEmpty(local, keys)) {
+    return 'download';
+  }
+  if (isConfigEmpty(cloud, keys)) {
+    return 'upload';
+  }
+  return 'ask';
+}
+
+/** Подпись статуса синхронизации для индикатора аккаунта. */
+export function syncStatusLabel(status: SyncStatus): string {
+  switch (status) {
+    case 'idle':
+      return 'Синхронизация включена';
+    case 'syncing':
+      // Данные читаются из облака или сохраняются в него — направление не подчёркивается.
+      return 'Синхронизация…';
+    case 'synced':
+      return 'Сохранено в облако';
+    case 'error':
+      return 'Ошибка синхронизации';
+    case 'offline':
+      return 'Нет сети: изменения сохранены в браузере';
+  }
+}
+
+/** Текст ошибки синхронизации: нет сети или общий сбой. */
+export function syncErrorMessage(error: ServiceError): string {
+  return serviceErrorMessage(error, syncStatusLabel('error'));
+}

@@ -113,17 +113,27 @@ h1 {
 .todo-clear:focus-visible,
 .icon-button:focus-visible,
 .purchase-check:focus-visible,
-.purchase-count:focus-visible {
+.purchase-count:focus-visible,
+.auth-field input:focus-visible,
+.auth-button:focus-visible,
+.auth-link:focus-visible,
+.auth-close:focus-visible {
   outline: 2px solid var(--color-accent);
   outline-offset: 2px;
 }
 
-/* Кнопки-иконки: сохранение и загрузка конфигурации; по высоте — как вкладки той же строки */
+/* Кнопки-иконки: аккаунт, сохранение и загрузка конфигурации; по высоте — как вкладки той же строки */
 
-.toolbar {
+.topbar-actions {
   grid-area: tools;
   display: flex;
   justify-self: end;
+  align-items: stretch;
+  gap: 8px;
+}
+
+.toolbar {
+  display: flex;
   gap: 8px;
 }
 
@@ -569,4 +579,242 @@ h1 {
   .todo {
     transition: none;
   }
+}
+
+/* Аккаунт и облачная синхронизация */
+
+/* Индикатор статуса синхронизации слева от кнопки аккаунта: значок, полный текст — в подсказке */
+.account-status {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 20px;
+  font-size: 14px;
+  line-height: 1;
+  color: var(--color-text-muted);
+}
+
+.account-status[data-status="syncing"] {
+  color: var(--color-accent);
+}
+
+.account-status[data-status="synced"] {
+  color: var(--color-next);
+}
+
+.account-status[data-status="error"],
+.account-status[data-status="offline"] {
+  color: var(--color-warning);
+}
+
+/* Кнопка аккаунта: значок и, когда есть вход, адрес email */
+.account-button {
+  width: auto;
+  max-width: 260px;
+  gap: 8px;
+  padding: 0 12px;
+  font-family: inherit;
+  font-size: 14px;
+}
+
+/* Блоки с собственным display скрываются атрибутом hidden не полностью — прячем явно */
+.account-button[hidden],
+.account-status[hidden],
+.auth-links[hidden] {
+  display: none;
+}
+
+.account-email {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* На узком экране кнопки стоят строкой выше вкладок: адрес email укорачивается, чтобы три кнопки уместились */
+@media (max-width: 560px) {
+  .account-button {
+    max-width: 150px;
+    padding: 0 8px;
+  }
+}
+
+@media (max-width: 359px) {
+  .account-button {
+    max-width: 96px;
+  }
+}
+
+/* Окно аккаунта: вход, регистрация, восстановление пароля, вопрос о данных */
+
+.auth-dialog {
+  width: min(420px, calc(100vw - 32px));
+  max-width: none;
+  /* Глобальный сброс margin: 0 отменяет браузерное центрирование окна — возвращаем */
+  margin: auto;
+  padding: 0;
+  color: var(--color-text);
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius);
+}
+
+.auth-dialog::backdrop {
+  background: rgba(0, 0, 0, 0.6);
+}
+
+.auth-dialog-body {
+  position: relative;
+  padding: 20px;
+}
+
+.auth-title {
+  margin-bottom: 8px;
+  font-size: 18px;
+  color: var(--color-heading);
+}
+
+.auth-intro {
+  margin-bottom: 12px;
+  font-size: 14px;
+  color: var(--color-text-muted);
+}
+
+.auth-intro:empty {
+  display: none;
+}
+
+.auth-field {
+  margin-bottom: 12px;
+}
+
+.auth-field label {
+  display: block;
+  margin-bottom: 4px;
+  font-size: 14px;
+}
+
+.auth-field input {
+  width: 100%;
+  padding: 10px 12px;
+  font-family: inherit;
+  font-size: 16px;
+  color: var(--color-text);
+  background: var(--color-bg);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius);
+}
+
+.auth-field input:focus {
+  outline: none;
+  border-color: var(--color-accent);
+}
+
+.auth-hint {
+  margin-top: 4px;
+  font-size: 13px;
+  color: var(--color-text-muted);
+}
+
+.auth-hint:empty {
+  display: none;
+}
+
+/* Сообщения формы: успех — в цвете акцента, ошибка — предупреждением */
+.auth-message {
+  margin-bottom: 12px;
+  font-size: 14px;
+}
+
+.auth-message-info {
+  color: var(--color-accent);
+}
+
+.auth-message-warning {
+  color: var(--color-warning);
+}
+
+.auth-button {
+  padding: 10px 16px;
+  font-family: inherit;
+  font-size: 14px;
+  color: var(--color-text);
+  background: var(--color-bg);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius);
+  cursor: pointer;
+}
+
+.auth-button:hover:not(:disabled) {
+  color: var(--color-heading);
+  border-color: var(--color-accent);
+}
+
+.auth-button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.auth-button-primary {
+  width: 100%;
+  color: var(--color-heading);
+  border-color: var(--color-accent);
+}
+
+.auth-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.auth-choice + .auth-choice,
+.auth-choice + .auth-hint,
+.auth-conflict .auth-hint {
+  margin-top: 12px;
+}
+
+.auth-choice .auth-button {
+  width: 100%;
+  text-align: left;
+}
+
+.auth-links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 16px;
+  margin-top: 16px;
+}
+
+.auth-link {
+  padding: 0;
+  font-family: inherit;
+  font-size: 14px;
+  color: var(--color-accent);
+  background: none;
+  border: 0;
+  cursor: pointer;
+  text-decoration: underline;
+}
+
+.auth-link:hover {
+  color: var(--color-heading);
+}
+
+.auth-close {
+  position: absolute;
+  top: 10px;
+  right: 10px;
+  width: 32px;
+  height: 32px;
+  font-family: inherit;
+  font-size: 20px;
+  line-height: 1;
+  color: var(--color-text-muted);
+  background: none;
+  border: 0;
+  border-radius: var(--radius);
+  cursor: pointer;
+}
+
+.auth-close:hover {
+  color: var(--color-heading);
 }

@@ -1,21 +1,29 @@
+import { createAuthApp } from './app/createAuthApp';
+import { createCloudSyncApp } from './app/createCloudSyncApp';
 import { createConfigApp } from './app/createConfigApp';
 import { createScheduleApp } from './app/createScheduleApp';
 import { createShoppingApp } from './app/createShoppingApp';
 import { createTabsApp } from './app/createTabsApp';
 import { createDailyTodoApp, createTodoApp } from './app/createTodoApp';
+import { createSupabaseAuthService } from './services/authService';
 import { systemClock } from './services/clock';
 import { createSystemConfirm } from './services/confirm';
 import { createBrowserConfigFile } from './services/configFile';
+import { createSupabaseCloudConfigService } from './services/cloudConfigService';
 import { createBrowserPageLocation } from './services/pageLocation';
 import { createBrowserServiceWorkerRegistrar } from './services/serviceWorker';
 import {
   createKeyValueStorage,
   createScheduleStorage,
   createShoppingStorage,
+  createStorageChanges,
   createTabStorage,
   createTodoStorage,
+  createTrackedStorage,
 } from './services/storage';
+import { REQUEST_TIMEOUT_MS, createSupabaseClient, readSupabaseSettings } from './services/supabaseClient';
 import { createTicker } from './services/ticker';
+import { createAuthView } from './ui/authView';
 import { createConfigView } from './ui/configView';
 import { createDayScheduleView } from './ui/dayScheduleView';
 import { createShoppingView } from './ui/shoppingView';
@@ -40,8 +48,23 @@ const SHOPPING_STORAGE_KEY = 'shopping-list';
 /** Ключ активной вкладки: id вкладки текстом — при следующем открытии страницы она откроется снова. */
 const TAB_STORAGE_KEY = 'active-tab';
 
+/**
+ * Ключи данных приложения: они входят в конфигурацию — в файл и в облачное хранилище.
+ * Ключ active-tab — состояние интерфейса, а не данные: в конфигурацию он не входит.
+ */
+const CONFIG_KEYS: readonly string[] = [SCHEDULE_STORAGE_KEY, TODO_STORAGE_KEY, DAILY_STORAGE_KEY, SHOPPING_STORAGE_KEY];
+
 /** Адрес service worker относительно страницы: кэширует оболочку приложения для работы без сети. */
 const SERVICE_WORKER_URL = 'sw.js';
+
+/**
+ * Сигнал «данные изменились»: наблюдаемое хранилище сообщает о каждой успешной записи по ключу.
+ * По нему облачная синхронизация (app/createCloudSyncApp.ts) узнаёт об изменениях любой вкладки
+ * и о загрузке конфигурации. Доступ к localStorage отложен до первой операции, как и прежде:
+ * недоступное хранилище не ломает запуск страницы.
+ */
+const storageChanges = createStorageChanges();
+const getStorage = (): Storage => createTrackedStorage(window.localStorage, storageChanges);
 
 function getRequiredElement<T extends HTMLElement>(id: string, constructor: { new (): T }): T {
   const element = document.getElementById(id);
@@ -53,7 +76,7 @@ function getRequiredElement<T extends HTMLElement>(id: string, constructor: { ne
 
 const scheduleApp = createScheduleApp({
   input: getRequiredElement('input', HTMLTextAreaElement),
-  storage: createScheduleStorage(SCHEDULE_STORAGE_KEY),
+  storage: createScheduleStorage(SCHEDULE_STORAGE_KEY, getStorage),
   clock: systemClock,
   ticker: createTicker(),
   view: createDayScheduleView({
@@ -68,7 +91,7 @@ const todoApp = createTodoApp({
   addButton: getRequiredElement('todo-add', HTMLButtonElement),
   clearButton: getRequiredElement('todo-clear', HTMLButtonElement),
   list: getRequiredElement('todo-list', HTMLElement),
-  storage: createTodoStorage(TODO_STORAGE_KEY),
+  storage: createTodoStorage(TODO_STORAGE_KEY, getStorage),
   clock: systemClock,
   confirmDialog: createSystemConfirm(),
   view: createTodoView({
@@ -83,7 +106,7 @@ const dailyApp = createDailyTodoApp({
   addButton: getRequiredElement('daily-add', HTMLButtonElement),
   clearButton: getRequiredElement('daily-clear', HTMLButtonElement),
   list: getRequiredElement('daily-list', HTMLElement),
-  storage: createTodoStorage(DAILY_STORAGE_KEY),
+  storage: createTodoStorage(DAILY_STORAGE_KEY, getStorage),
   clock: systemClock,
   confirmDialog: createSystemConfirm(),
   ticker: createTicker(),
@@ -97,7 +120,7 @@ const dailyApp = createDailyTodoApp({
 const shoppingApp = createShoppingApp({
   input: getRequiredElement('shopping-input', HTMLTextAreaElement),
   list: getRequiredElement('shopping-list', HTMLElement),
-  storage: createShoppingStorage(SHOPPING_STORAGE_KEY),
+  storage: createShoppingStorage(SHOPPING_STORAGE_KEY, getStorage),
   view: createShoppingView({
     list: getRequiredElement('shopping-list', HTMLElement),
     issues: getRequiredElement('shopping-issues', HTMLElement),
@@ -136,7 +159,7 @@ const TAB_DEFINITIONS: readonly TabDefinition[] = [
 const tabsApp = createTabsApp({
   definitions: TAB_DEFINITIONS,
   location: createBrowserPageLocation(),
-  storage: createTabStorage(TAB_STORAGE_KEY),
+  storage: createTabStorage(TAB_STORAGE_KEY, getStorage),
   onSwitch(id) {
     // Расписание обновляется по таймеру; при возврате на его вкладку обновляем сразу,
     // чтобы не ждать следующей границы минуты.
@@ -164,12 +187,31 @@ shoppingApp.start();
 // при переключении они получают уведомление, как при обычном переключении.
 tabsApp.start();
 
+/**
+ * Перезапускает приложения вкладок: каждое перечитывает хранилище, как при открытии страницы.
+ * Так данные, записанные в хранилище поверх приложений, — загруженная конфигурация из файла
+ * или из облака (app/createCloudSyncApp.ts) — появляются во всех вкладках сразу,
+ * не покидая текущей.
+ */
+function restartTabApps(): void {
+  scheduleApp.stop();
+  scheduleApp.start();
+  todoApp.stop();
+  todoApp.start();
+  dailyApp.stop();
+  dailyApp.start();
+  shoppingApp.stop();
+  shoppingApp.start();
+}
+
+/** Хранилище по нескольким ключам — общее для конфигурации и облачной синхронизации. */
+const keyValueStorage = createKeyValueStorage(getStorage);
+
 createConfigApp({
   saveButton: getRequiredElement('config-save', HTMLButtonElement),
   loadButton: getRequiredElement('config-load', HTMLButtonElement),
-  // Ключ active-tab — состояние интерфейса, а не данные: в конфигурацию он не входит.
-  keys: [SCHEDULE_STORAGE_KEY, TODO_STORAGE_KEY, DAILY_STORAGE_KEY, SHOPPING_STORAGE_KEY],
-  storage: createKeyValueStorage(),
+  keys: CONFIG_KEYS,
+  storage: keyValueStorage,
   file: createBrowserConfigFile(),
   clock: systemClock,
   confirmDialog: createSystemConfirm(),
@@ -178,17 +220,56 @@ createConfigApp({
   }),
   // Загруженная конфигурация уже записана в хранилище: приложения вкладок
   // перечитывают его так же, как при открытии страницы, — активная вкладка сохраняется.
-  onImported() {
-    scheduleApp.stop();
-    scheduleApp.start();
-    todoApp.stop();
-    todoApp.start();
-    dailyApp.stop();
-    dailyApp.start();
-    shoppingApp.stop();
-    shoppingApp.start();
-  },
+  onImported: restartTabApps,
 }).start();
+
+/**
+ * Аккаунт и облачная синхронизация (Supabase). Приложение всегда работает с хранилищем браузера,
+ * облако — его зеркало: без аккаунта и без сети всё работает как раньше.
+ *
+ * Ядро — createCloudSyncApp: сверяет данные браузера с облаком после входа и сохраняет изменения
+ * с отсрочкой; окно и кнопка аккаунта — createAuthApp и ui/authView.ts; у обоих одно представление.
+ * Только в браузере с поддержкой <dialog>: иначе приложение работает без аккаунта.
+ */
+function startAccountApps(): void {
+  const dialog = document.getElementById('auth-dialog');
+  if (!(dialog instanceof HTMLDialogElement)) {
+    document.getElementById('account-button')?.setAttribute('hidden', '');
+    document.getElementById('account-status')?.setAttribute('hidden', '');
+    return;
+  }
+
+  // Клиент и сервисы Supabase — реализации интерфейсов AuthService и CloudConfigService.
+  // Запрос, не получивший ответ за REQUEST_TIMEOUT_MS, прерывается и считается сетевой ошибкой.
+  const supabaseClient = createSupabaseClient(readSupabaseSettings(), { timeoutMs: REQUEST_TIMEOUT_MS });
+  const authService = createSupabaseAuthService(supabaseClient);
+  const authView = createAuthView({
+    dialog,
+    accountButton: getRequiredElement('account-button', HTMLButtonElement),
+    accountStatus: getRequiredElement('account-status', HTMLElement),
+  });
+  const cloudSyncApp = createCloudSyncApp({
+    keys: CONFIG_KEYS,
+    storage: keyValueStorage,
+    changes: storageChanges,
+    auth: authService,
+    cloud: createSupabaseCloudConfigService(supabaseClient),
+    clock: systemClock,
+    ticker: createTicker(),
+    view: authView,
+    onApplied: restartTabApps,
+  });
+  createAuthApp({
+    auth: authService,
+    view: authView,
+    // Адрес страницы без параметров адреса и якоря: по нему ссылка из письма возвращает в приложение.
+    redirectUrl: `${window.location.origin}${window.location.pathname}`,
+    retry: () => cloudSyncApp.retry(),
+  }).start();
+  cloudSyncApp.start();
+}
+
+startAccountApps();
 
 // Service worker кэширует оболочку приложения и отдаёт её без сети (PWA). Приложение
 // работает и без него: старый браузер или страница, открытая файлом, — регистрация пропускается.

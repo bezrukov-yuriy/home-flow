@@ -128,3 +128,74 @@ export function createKeyValueStorage(getStorage: () => Storage = () => window.l
     },
   };
 }
+
+/**
+ * Сигнал «данные изменились»: слушатели вызываются после каждой успешной записи в хранилище.
+ * По нему облачная синхронизация узнаёт об изменениях любой вкладки и о загрузке конфигурации.
+ */
+export interface StorageChanges {
+  /** Подписывает слушателя на записи; возвращает функцию отписки. */
+  subscribe(listener: (key: string) => void): () => void;
+  /** Сообщает о записи по ключу — вызывается наблюдаемым хранилищем. */
+  notify(key: string): void;
+}
+
+/** Создаёт сигнал об изменениях хранилища. */
+export function createStorageChanges(): StorageChanges {
+  const listeners = new Set<(key: string) => void>();
+  return {
+    subscribe(listener) {
+      listeners.add(listener);
+      return () => {
+        listeners.delete(listener);
+      };
+    },
+    notify(key) {
+      // Ошибка одного слушателя не мешает записи и остальным слушателям: сохранение данных важнее.
+      for (const listener of listeners) {
+        try {
+          listener(key);
+        }
+        catch {
+          // Слушитель сломался — запись уже прошла.
+        }
+      }
+    },
+  };
+}
+
+/**
+ * Наблюдаемое хранилище: те же значения, что у inner, но после каждой успешной записи
+ * (setItem, removeItem, clear) оно сообщает об изменении в changes. Неудачная запись не сообщает.
+ */
+export function createTrackedStorage(inner: Storage, changes: StorageChanges): Storage {
+  return {
+    get length() {
+      return inner.length;
+    },
+    getItem(key) {
+      return inner.getItem(key);
+    },
+    setItem(key, value) {
+      inner.setItem(key, value);
+      changes.notify(key);
+    },
+    removeItem(key) {
+      const existed = inner.getItem(key) !== null;
+      inner.removeItem(key);
+      if (existed) {
+        changes.notify(key);
+      }
+    },
+    key(index) {
+      return inner.key(index);
+    },
+    clear() {
+      const removed = Array.from({ length: inner.length }, (_, index) => inner.key(index) ?? '');
+      inner.clear();
+      for (const key of removed) {
+        changes.notify(key);
+      }
+    },
+  };
+}
