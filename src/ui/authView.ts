@@ -57,6 +57,14 @@ export const AUTH_SUBMIT_LABELS: Readonly<Record<AuthFormMode, string>> = {
   'new-password': 'Сохранить новый пароль',
 };
 
+/** Надпись лоадера по режиму формы: окно ждёт ответа сервера на этот запрос. */
+export const AUTH_BUSY_LABELS: Readonly<Record<AuthFormMode, string>> = {
+  signin: 'Выполняем вход…',
+  signup: 'Создаём аккаунт…',
+  reset: 'Отправляем ссылку…',
+  'new-password': 'Сохраняем пароль…',
+};
+
 /** Вид окна по режиму. */
 export const AUTH_MODES: Readonly<Record<AuthMode, AuthModeSpec>> = {
   signin: {
@@ -138,7 +146,7 @@ export interface AuthView extends CloudSyncView {
   close(): void;
   isOpen(): boolean;
   mode(): AuthMode;
-  /** Блокирует кнопку отправки на время запроса. */
+  /** Блокирует кнопку отправки на время запроса и показывает лоадер — окно ждёт ответа сервера. */
   setBusy(busy: boolean): void;
   /** Показывает сообщение под полями формы; null прячет. */
   setFormMessage(message: AuthMessage | null): void;
@@ -175,6 +183,7 @@ export function createAuthView(elements: AuthViewElements): AuthView {
   const passwordField = required(dialog, '#auth-password-field', HTMLElement);
   const passwordLabel = required(dialog, '#auth-password-label', HTMLElement);
   const passwordInput = required(dialog, '#auth-password', HTMLInputElement);
+  const passwordToggle = required(dialog, '#auth-password-toggle', HTMLButtonElement);
   const passwordHint = required(dialog, '#auth-password-hint', HTMLElement);
   const formMessage = required(dialog, '#auth-message', HTMLElement);
   const submit = required(dialog, '#auth-submit', HTMLButtonElement);
@@ -188,6 +197,8 @@ export function createAuthView(elements: AuthViewElements): AuthView {
   const conflictCloud = required(dialog, '#auth-conflict-cloud', HTMLButtonElement);
   const conflictLocal = required(dialog, '#auth-conflict-local', HTMLButtonElement);
   const links = required(dialog, '#auth-links', HTMLElement);
+  const loading = required(dialog, '#auth-loading', HTMLElement);
+  const loadingText = required(dialog, '#auth-loading-text', HTMLElement);
   const closeButton = required(dialog, '#auth-close', HTMLButtonElement);
 
   let user: AuthUser | null = null;
@@ -211,15 +222,36 @@ export function createAuthView(elements: AuthViewElements): AuthView {
     }
   }
 
+  /**
+   * Блокирует кнопку отправки на время запроса и показывает лоадер — окно ждёт ответа
+   * сервера; надпись лоадера называет действие режима формы. Пока идёт запрос, окно
+   * можно закрыть — кнопка закрытия выше лоадера.
+   */
   function setBusy(value: boolean): void {
     busy = value;
     submit.disabled = value;
+    const formMode = AUTH_MODES[mode].form;
+    loadingText.textContent = value && formMode !== null ? AUTH_BUSY_LABELS[formMode] : '';
+    loading.hidden = !value;
+    dialog.setAttribute('aria-busy', String(value));
   }
 
   function setFormMessage(message: AuthMessage | null): void {
     formMessage.textContent = message?.text ?? '';
     formMessage.className = message === null ? 'auth-message' : `auth-message auth-message-${message.kind}`;
     formMessage.hidden = message === null;
+  }
+
+  /**
+   * Показывает или прячет пароль в поле («глазок»): тип поля, состояние кнопки и её имя —
+   * действие, которое она выполнит. Состояние и значок читаются из aria-pressed.
+   */
+  function setPasswordVisible(visible: boolean): void {
+    passwordInput.type = visible ? 'text' : 'password';
+    passwordToggle.setAttribute('aria-pressed', String(visible));
+    const label = visible ? 'Скрыть пароль' : 'Показать пароль';
+    passwordToggle.setAttribute('aria-label', label);
+    passwordToggle.title = label;
   }
 
   /**
@@ -274,7 +306,9 @@ export function createAuthView(elements: AuthViewElements): AuthView {
       passwordInput.setAttribute('autocomplete', spec.password.autocomplete);
       passwordHint.textContent = spec.password.hint;
     }
+    // Пароль не остаётся в поле — и показанным оно не остаётся: новый вводят скрытым.
     passwordInput.value = '';
+    setPasswordVisible(false);
 
     const linkButtons = spec.links.map(([target, label]) => {
       const button = document.createElement('button');
@@ -309,9 +343,10 @@ export function createAuthView(elements: AuthViewElements): AuthView {
     }
   }
 
-  /** Окно закрыто — любым способом: пароль не остаётся в поле, вопрос без ответа снят. */
+  /** Окно закрыто — любым способом: пароль не остаётся в поле (и скрыт), вопрос без ответа снят. */
   function handleClose(): void {
     passwordInput.value = '';
+    setPasswordVisible(false);
     setBusy(false);
     resolveConflict(null);
   }
@@ -366,11 +401,27 @@ export function createAuthView(elements: AuthViewElements): AuthView {
       return;
     }
     const input: AuthInput = { mode: formMode, email: emailInput.value.trim(), password: passwordInput.value };
-    // Пароль не остаётся в поле: при ошибке его вводят заново.
+    // Пароль не остаётся в поле: при ошибке его вводят заново — с тем же выбором «показывать»,
+    // который сделал пользователь.
     passwordInput.value = '';
     for (const listener of submitListeners) {
       listener(input);
     }
+  });
+  // «Глазок»: показывает введённый пароль или прячет его. Состояние — в aria-pressed, имя кнопки —
+  // действие, которое она выполнит.
+  passwordToggle.addEventListener('click', (event) => {
+    setPasswordVisible(passwordInput.type === 'password');
+    // Клик мышью или пальцем переводит фокус на кнопку и убирает клавиатуру на телефоне —
+    // фокус возвращается в поле, ввод продолжается. Активация с клавиатуры (Enter, пробел)
+    // фокус оставляет на кнопке: обход Tab не начинается заново.
+    if (event.detail > 0) {
+      passwordInput.focus();
+    }
+  });
+  // Нажатие кнопки мышью не уводит фокус из поля — каретка и клавиатура на месте.
+  passwordToggle.addEventListener('mousedown', (event) => {
+    event.preventDefault();
   });
   // Клик по фону закрывает окно: его ловит сам dialog, содержимое закрывает внутренний блок.
   dialog.addEventListener('click', (event) => {

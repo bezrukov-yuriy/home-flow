@@ -7,7 +7,7 @@ import { AUTH_MESSAGES } from '../domain/auth';
 import { NO_NETWORK_MESSAGE } from '../domain/serviceError';
 import type { AuthEvent, AuthUser, ServiceFailure } from '../domain/types';
 import type { AuthResult, AuthService, SignUpResult } from '../services/authService';
-import { createAuthView } from '../ui/authView';
+import { AUTH_BUSY_LABELS, createAuthView } from '../ui/authView';
 import type { AuthView, AuthViewElements } from '../ui/authView';
 
 const ALICE: AuthUser = { id: 'user-alice', email: 'alice@example.test' };
@@ -251,6 +251,50 @@ describe('createAuthApp', () => {
       pending.resolve({ ok: true });
       await settle();
       expect(view.isOpen()).toBe(false);
+    });
+
+    it('while the request is in flight the window shows the loader; the answer hides it', async () => {
+      const pending = deferred<AuthResult>();
+      auth.signIn.mockReturnValueOnce(pending.promise);
+      element('auth-form', HTMLFormElement).requestSubmit();
+      await settle();
+
+      expect(element('auth-loading', HTMLElement).hidden).toBe(false);
+      expect(element('auth-loading-text', HTMLElement).textContent).toBe(AUTH_BUSY_LABELS.signin);
+      expect(auth.signIn).toHaveBeenCalledTimes(1);
+
+      pending.resolve(failure('invalid_credentials', 'Invalid login credentials'));
+      await settle();
+
+      expect(element('auth-loading', HTMLElement).hidden).toBe(true);
+      expect(view.isOpen()).toBe(true);
+      expect(message().text).toBe(AUTH_MESSAGES.invalidCredentials);
+    });
+
+    it('no request — no loader: a form error is shown without it', async () => {
+      fill('', '');
+
+      await submitForm();
+
+      expect(element('auth-loading', HTMLElement).hidden).toBe(true);
+      expect(message().hidden).toBe(false);
+    });
+
+    it('a window closed while the request is in flight hides the loader at once', async () => {
+      const pending = deferred<AuthResult>();
+      auth.signIn.mockReturnValueOnce(pending.promise);
+      element('auth-form', HTMLFormElement).requestSubmit();
+      await settle();
+      expect(element('auth-loading', HTMLElement).hidden).toBe(false);
+
+      element('auth-close', HTMLButtonElement).click();
+
+      expect(view.isOpen()).toBe(false);
+      expect(element('auth-loading', HTMLElement).hidden).toBe(true);
+
+      pending.resolve({ ok: true });
+      await settle();
+      expect(element('auth-loading', HTMLElement).hidden).toBe(true);
     });
   });
 

@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { SyncStatus } from '../domain/types';
-import { AUTH_MODES, AUTH_SUBMIT_LABELS, createAuthView } from './authView';
+import { AUTH_BUSY_LABELS, AUTH_MODES, AUTH_SUBMIT_LABELS, createAuthView } from './authView';
 import type { AuthInput, AuthView, AuthViewElements } from './authView';
 
 const ALICE = { id: 'user-alice', email: 'alice@example.test' };
@@ -387,6 +387,154 @@ describe('createAuthView', () => {
     it('close() on a closed window changes nothing', () => {
       view.close();
       expect(view.isOpen()).toBe(false);
+    });
+  });
+
+  describe('password visibility', () => {
+    const password = (): HTMLInputElement => element('auth-password', HTMLInputElement);
+    const toggle = (): HTMLButtonElement => element('auth-password-toggle', HTMLButtonElement);
+
+    it('the password is hidden by default and the button offers to show it', () => {
+      view.open('signin');
+
+      expect(password().type).toBe('password');
+      expect(toggle().type).toBe('button');
+      expect(toggle().getAttribute('aria-pressed')).toBe('false');
+      expect(toggle().getAttribute('aria-label')).toBe('Показать пароль');
+      expect(toggle().title).toBe('Показать пароль');
+      expect(toggle().getAttribute('aria-controls')).toBe('auth-password');
+    });
+
+    it('a click shows the password and the button offers to hide it; the next click hides it again', () => {
+      view.open('signin');
+      fill('alice@example.test', 'secret-1');
+
+      toggle().click();
+
+      expect(password().type).toBe('text');
+      expect(password().value).toBe('secret-1');
+      expect(toggle().getAttribute('aria-pressed')).toBe('true');
+      expect(toggle().getAttribute('aria-label')).toBe('Скрыть пароль');
+      expect(toggle().title).toBe('Скрыть пароль');
+
+      toggle().click();
+
+      expect(password().type).toBe('password');
+      expect(password().value).toBe('secret-1');
+      expect(toggle().getAttribute('aria-pressed')).toBe('false');
+      expect(toggle().getAttribute('aria-label')).toBe('Показать пароль');
+    });
+
+    it('the button does not submit the form', () => {
+      const listener = vi.fn<(input: AuthInput) => void>();
+      view.onSubmit(listener);
+      view.open('signin');
+      fill('alice@example.test', 'secret-1');
+
+      toggle().click();
+
+      expect(listener).not.toHaveBeenCalled();
+    });
+
+    it('a pointer click returns focus to the field; activation from the keyboard keeps it on the button', () => {
+      view.open('signin');
+      password().focus();
+
+      toggle().dispatchEvent(new MouseEvent('click', { detail: 1, bubbles: true }));
+      expect(password().type).toBe('text');
+      expect(document.activeElement).toBe(password());
+
+      toggle().focus();
+      toggle().click();
+      expect(password().type).toBe('password');
+      expect(document.activeElement).toBe(toggle());
+    });
+
+    it('pressing the button with the mouse does not take the focus out of the field', () => {
+      view.open('signin');
+
+      const press = new MouseEvent('mousedown', { bubbles: true, cancelable: true });
+      toggle().dispatchEvent(press);
+
+      expect(press.defaultPrevented).toBe(true);
+    });
+
+    it('changing the mode and closing the window clear the field and hide the password again', () => {
+      view.open('signin');
+      toggle().click();
+
+      view.open('signup');
+      expect(password().value).toBe('');
+      expect(password().type).toBe('password');
+      expect(toggle().getAttribute('aria-pressed')).toBe('false');
+
+      toggle().click();
+      element('auth-close', HTMLButtonElement).click();
+      expect(password().type).toBe('password');
+
+      view.open('new-password');
+      toggle().click();
+      dialog.close();
+      expect(password().type).toBe('password');
+    });
+
+    it('a submit keeps the choice to show: after an error the password is entered visibly again', () => {
+      view.onSubmit(vi.fn<(input: AuthInput) => void>());
+      view.open('signin');
+      toggle().click();
+      fill('alice@example.test', 'secret-1');
+
+      submitForm();
+
+      expect(password().value).toBe('');
+      expect(password().type).toBe('text');
+    });
+  });
+
+  describe('loader', () => {
+    it('while busy the loader names the action of the mode; when not busy it is hidden', () => {
+      view.open('signin');
+      const loading = field('auth-loading');
+      expect(loading.hidden).toBe(true);
+      expect(dialog.getAttribute('aria-busy')).toBe('false');
+
+      for (const mode of ['signin', 'signup', 'reset', 'new-password'] as const) {
+        view.open(mode);
+        view.setBusy(true);
+
+        expect(loading.hidden).toBe(false);
+        expect(field('auth-loading-text').textContent).toBe(AUTH_BUSY_LABELS[mode]);
+        expect(dialog.getAttribute('aria-busy')).toBe('true');
+      }
+
+      view.setBusy(false);
+
+      expect(loading.hidden).toBe(true);
+      expect(field('auth-loading-text').textContent).toBe('');
+      expect(dialog.getAttribute('aria-busy')).toBe('false');
+    });
+
+    it('every form mode has a loader label; changing the mode and closing the window hide the loader', () => {
+      expect(Object.keys(AUTH_BUSY_LABELS).sort()).toEqual(['new-password', 'reset', 'signin', 'signup']);
+
+      view.open('signin');
+      view.setBusy(true);
+      view.open('signup');
+      expect(field('auth-loading').hidden).toBe(true);
+
+      view.setBusy(true);
+      dialog.close();
+      expect(field('auth-loading').hidden).toBe(true);
+    });
+
+    it('the loader stays under the close button: the window can be closed while the request is in flight', () => {
+      view.open('signin');
+      view.setBusy(true);
+
+      element('auth-close', HTMLButtonElement).click();
+
+      expect(view.isOpen()).toBe(false);
+      expect(element('auth-submit', HTMLButtonElement).disabled).toBe(false);
     });
   });
 

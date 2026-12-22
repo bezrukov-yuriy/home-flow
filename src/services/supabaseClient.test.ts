@@ -3,11 +3,17 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { isAuthRetryableFetchError } from '@supabase/supabase-js';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import type { Mock } from 'vitest';
-import { createSupabaseClient, readSupabaseSettings, withRequestTimeout } from './supabaseClient';
+import { REQUEST_TIMEOUT_MS, createSupabaseClient, readSupabaseSettings, withRequestTimeout } from './supabaseClient';
 
 afterEach(() => {
   vi.useRealTimers();
   vi.unstubAllGlobals();
+});
+
+describe('REQUEST_TIMEOUT_MS', () => {
+  it('the request waits for the answer for three minutes', () => {
+    expect(REQUEST_TIMEOUT_MS).toBe(3 * 60 * 1000);
+  });
 });
 
 /** fetch, который не отвечает, пока его не прервут сигналом, — как настоящий fetch. */
