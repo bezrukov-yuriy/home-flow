@@ -75,6 +75,22 @@ export function createShoppingStorage(
   return createTextStorage(key, getStorage);
 }
 
+/** Хранилище активной вкладки: id вкладки текстом под одним ключом. */
+export interface TabStorage {
+  /** Сохранённый текст или null, если ничего не сохранено или хранилище недоступно. */
+  load(): string | null;
+  /** Возвращает false, если сохранить не удалось. */
+  save(text: string): boolean;
+}
+
+/** Создаёт хранилище активной вкладки с заданным ключом. */
+export function createTabStorage(
+  key: string,
+  getStorage: () => Storage = () => window.localStorage,
+): TabStorage {
+  return createTextStorage(key, getStorage);
+}
+
 /** Хранилище текстовых значений по нескольким ключам — для экспорта и импорта конфигурации. */
 export interface KeyValueStorage {
   /**

@@ -2,6 +2,7 @@ import type { ParseResult, ScheduleEvent } from '../domain/types';
 import type { Clock } from '../services/clock';
 import type { ScheduleStorage } from '../services/storage';
 import type { Ticker } from '../services/ticker';
+import type { VisibilitySource } from '../services/visibility';
 import type { DayScheduleView } from '../ui/dayScheduleView';
 import {
   parseSchedule,
@@ -12,13 +13,6 @@ import {
 } from '../domain/schedule';
 import { buildTimeline } from '../domain/timeline';
 import { msUntilNextMinute } from '../domain/format';
-
-/** Источник видимости страницы. */
-export interface VisibilitySource {
-  readonly hidden: boolean;
-  addEventListener(type: 'visibilitychange', listener: () => void): void;
-  removeEventListener(type: 'visibilitychange', listener: () => void): void;
-}
 
 /** Зависимости для создания приложения расписания. */
 export interface ScheduleAppDependencies {

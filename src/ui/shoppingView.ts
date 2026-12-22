@@ -1,5 +1,5 @@
 import type { ShoppingEntry, ShoppingIssue } from '../domain/shopping';
-import { formatCount } from '../domain/shopping';
+import { formatCount, groupShopping } from '../domain/shopping';
 import { renderIssueList } from './issueList';
 
 /** Элементы DOM для представления списка покупок. */
@@ -14,12 +14,13 @@ export interface ShoppingViewElements {
 export interface ShoppingView {
   /**
    * Полностью обновляет список и блок проблемных строк.
-   * Порядок элементов равен порядку продуктов в массиве.
+   * Строки идут в порядке продуктов в массиве; продукты с общим началом названия
+   * показываются подгруппой на месте первого из них.
    */
   render(items: readonly ShoppingEntry[], issues: readonly ShoppingIssue[]): void;
   /**
    * Продукт, которому принадлежит нажатый элемент строки — метка флажка, флажок, название,
-   * поле количества или поля строки, — или null, если клик мимо строк.
+   * поле количества или поля строки, — или null, если клик мимо строк (в том числе по заголовку подгруппы).
    * Возвращается тот же объект, что был передан в render.
    */
   itemFor(target: EventTarget | null): ShoppingEntry | null;
@@ -38,6 +39,11 @@ interface ItemNodes {
   readonly name: HTMLElement;
   readonly count: HTMLInputElement;
   readonly unit: HTMLElement;
+}
+
+/** Оставляет только существующие строки: у продукта, которого больше нет в списке, строки нет. */
+function hasRow(li: HTMLLIElement | undefined): li is HTMLLIElement {
+  return li !== undefined;
 }
 
 /** Создаёт представление списка покупок из элементов DOM. */
@@ -79,6 +85,23 @@ export function createShoppingView(elements: ShoppingViewElements): ShoppingView
     return { li, toggle, checkbox, name, count, unit };
   }
 
+  /** Подгруппа: заголовок с общим началом названий и вложенный список строк её продуктов. */
+  function buildGroup(title: string, rows: readonly HTMLLIElement[]): HTMLLIElement {
+    const group = doc.createElement('li');
+    group.className = 'purchase-group';
+
+    const heading = doc.createElement('span');
+    heading.className = 'purchase-group-title';
+    heading.textContent = title;
+
+    const nested = doc.createElement('ul');
+    nested.className = 'purchase-group-list';
+    nested.append(...rows);
+
+    group.append(heading, nested);
+    return group;
+  }
+
   function apply(nodes: ItemNodes, item: ShoppingEntry): void {
     nodes.li.classList.toggle('done', item.check);
     nodes.checkbox.checked = item.check;
@@ -93,7 +116,7 @@ export function createShoppingView(elements: ShoppingViewElements): ShoppingView
 
   function render(items: readonly ShoppingEntry[], issuesList: readonly ShoppingIssue[]): void {
     const keep = new Set(items.map((item) => item.id));
-    const next: HTMLLIElement[] = [];
+    const rows = new Map<string, HTMLLIElement>();
 
     for (const item of items) {
       let nodes = seen.get(item.id);
@@ -102,7 +125,7 @@ export function createShoppingView(elements: ShoppingViewElements): ShoppingView
         seen.set(item.id, nodes);
       }
       apply(nodes, item);
-      next.push(nodes.li);
+      rows.set(item.id, nodes.li);
     }
 
     for (const [id, nodes] of seen) {
@@ -112,9 +135,19 @@ export function createShoppingView(elements: ShoppingViewElements): ShoppingView
       }
     }
 
-    list.append(...next);
+    // Верхний уровень списка: одиночные строки и подгруппы — в порядке показа.
+    const top: HTMLLIElement[] = [];
+    for (const part of groupShopping(items)) {
+      const partRows = part.items.map((item) => rows.get(item.id)).filter(hasRow);
+      const only = partRows[0];
+      top.push(part.items.length === 1 && only !== undefined ? only : buildGroup(part.title, partRows));
+    }
+
+    // Прежние обёртки подгрупп больше не нужны: список верхнего уровня собирается заново,
+    // строки продуктов переиспользуются.
+    list.replaceChildren(...top);
     rendered = items;
-    ordered = next;
+    ordered = items.map((item) => rows.get(item.id)).filter(hasRow);
 
     renderIssueList(issues, issuesList);
   }

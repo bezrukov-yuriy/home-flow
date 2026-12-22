@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { ScheduleApp, ScheduleAppDependencies, VisibilitySource } from './createScheduleApp';
+import type { ScheduleApp, ScheduleAppDependencies } from './createScheduleApp';
 import { createScheduleApp } from './createScheduleApp';
+import type { VisibilitySource } from '../services/visibility';
 import type { Clock } from '../services/clock';
 import type { Ticker } from '../services/ticker';
 import type { ParseIssue, Timeline } from '../domain/types';

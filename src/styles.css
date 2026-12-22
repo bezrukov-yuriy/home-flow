@@ -496,6 +496,27 @@ h1 {
   color: var(--color-text-muted);
 }
 
+/* Подгруппа продуктов с общим началом названия: заголовок и вложенный список строк */
+
+.purchase-group {
+  margin: 6px 0;
+  padding: 6px 10px 0;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius);
+}
+
+.purchase-group-title {
+  display: block;
+  padding: 4px 6px 2px;
+  color: var(--color-text-muted);
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.purchase-group-list {
+  list-style: none;
+}
+
 /* Поле ввода списка покупок */
 
 .purchases-input {
@@ -521,6 +542,10 @@ h1 {
   .purchase-unit {
     min-width: 56px;
     font-size: 13px;
+  }
+
+  .purchase-group {
+    padding: 4px 6px 0;
   }
 }
 

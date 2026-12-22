@@ -121,6 +121,31 @@ export function pruneTodos(items: readonly TodoItem[], now: Date): readonly Todo
   return items.filter((item) => !isExpired(item, now));
 }
 
+/** Один и тот же календарный день по местному времени; некорректная дата не совпадает ни с какой. */
+function isSameLocalDay(a: Date, b: Date): boolean {
+  return a.getFullYear() === b.getFullYear() && a.getMonth() === b.getMonth() && a.getDate() === b.getDate();
+}
+
+/** Отметка ежедневной задачи, поставленная не сегодня: её пора сбросить. */
+function isStaleCheck(item: TodoItem, now: Date): boolean {
+  return item.check && !isSameLocalDay(new Date(item.dateEnd), now);
+}
+
+/**
+ * Сбрасывает отметку выполнения ежедневных задач, поставленную в другой день:
+ * check становится false, dateEnd очищается — задача снова ждёт выполнения.
+ * Отметка, поставленная сегодня, остаётся. Отметка без даты выполнения сбрасывается:
+ * неизвестно, когда она была поставлена.
+ *
+ * Возвращает тот же массив, если сбрасывать нечего; иначе — новый, в порядке показа.
+ */
+export function resetDailyTodos(items: readonly TodoItem[], now: Date): readonly TodoItem[] {
+  if (!items.some((item) => isStaleCheck(item, now))) {
+    return items;
+  }
+  return sortTodos(items.map((item) => (isStaleCheck(item, now) ? { ...item, check: false, dateEnd: '' } : item)));
+}
+
 /** Читает список из JSON-текста хранилища. null — если это не массив; некорректные элементы пропускаются. */
 export function parseTodos(text: string): readonly TodoItem[] | null {
   let raw: unknown;

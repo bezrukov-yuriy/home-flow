@@ -1,6 +1,12 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { KeyValueStorage, ScheduleStorage, ShoppingStorage, TodoStorage } from './storage';
-import { createKeyValueStorage, createScheduleStorage, createShoppingStorage, createTodoStorage } from './storage';
+import type { KeyValueStorage, ScheduleStorage, ShoppingStorage, TabStorage, TodoStorage } from './storage';
+import {
+  createKeyValueStorage,
+  createScheduleStorage,
+  createShoppingStorage,
+  createTabStorage,
+  createTodoStorage,
+} from './storage';
 
 function createMemoryStorage(): Storage {
   const data = new Map<string, string>();
@@ -128,6 +134,28 @@ describe('createShoppingStorage', () => {
     });
     expect(broken.load()).toBeNull();
     expect(broken.save('[]')).toBe(false);
+  });
+});
+
+describe('createTabStorage', () => {
+  it('saves then loads the tab id under the given key', () => {
+    const mem = createMemoryStorage();
+    const storage: TabStorage = createTabStorage('active-tab', () => mem);
+
+    expect(storage.save('todo')).toBe(true);
+    expect(storage.load()).toBe('todo');
+    expect(mem.getItem('active-tab')).toBe('todo');
+    expect(createTodoStorage('todo-list', () => mem).load()).toBeNull();
+  });
+
+  it('a fresh storage yields null; a blocked storage yields null and false', () => {
+    expect(createTabStorage('active-tab', () => createMemoryStorage()).load()).toBeNull();
+
+    const broken = createTabStorage('active-tab', () => {
+      throw new Error('blocked');
+    });
+    expect(broken.load()).toBeNull();
+    expect(broken.save('todo')).toBe(false);
   });
 });
 

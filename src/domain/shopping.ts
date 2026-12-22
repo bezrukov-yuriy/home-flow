@@ -167,6 +167,75 @@ export function sortShopping<T extends ShoppingItem>(items: readonly T[]): reado
   return items.filter((item) => !item.check).concat(items.filter((item) => item.check));
 }
 
+/** Сколько знаков в начале названия определяют подгруппу продуктов. */
+export const SHOPPING_GROUP_LENGTH = 3;
+
+/** Часть списка показа: один продукт или подгруппа продуктов с общим началом названия. */
+export interface ShoppingGroup<T extends ShoppingItem = ShoppingItem> {
+  /** Продукты части в порядке списка. */
+  readonly items: readonly T[];
+  /** Общее начало названий — заголовок подгруппы; пустая строка, если продукт один. */
+  readonly title: string;
+}
+
+/** Начало названия, по которому продукты попадают в одну подгруппу: первые знаки названия без учёта регистра. */
+export function namePrefix(name: string): string {
+  return [...name.trim()].slice(0, SHOPPING_GROUP_LENGTH).join('').toLowerCase();
+}
+
+/** Общее начало названий подгруппы — знаки первого названия; пробелы по краям отбрасываются. */
+function commonTitle(items: readonly ShoppingItem[]): string {
+  const first = items[0];
+  if (first === undefined) {
+    return '';
+  }
+  let letters = [...first.name.trim()];
+  for (const item of items) {
+    const other = [...item.name.trim()];
+    let length = 0;
+    while (length < letters.length && letters[length]?.toLowerCase() === other[length]?.toLowerCase()) {
+      length++;
+    }
+    letters = letters.slice(0, length);
+  }
+  return letters.join('').trim();
+}
+
+/**
+ * Делит список показа на части: продукты с одинаковым началом названия (namePrefix) и одинаковой
+ * отметкой «куплено» идут вместе — подгруппа стоит на месте первого из них, остальные части
+ * сохраняют порядок. Один продукт — часть без заголовка. Отмеченные и неотмеченные продукты
+ * в одну подгруппу не попадают: отмеченные идут после неотмеченных.
+ * Возвращает те же объекты продуктов; исходный массив не меняется.
+ */
+export function groupShopping<T extends ShoppingItem>(items: readonly T[]): readonly ShoppingGroup<T>[] {
+  const keyOf = (item: ShoppingItem): string => `${item.check ? '1' : '0'}|${namePrefix(item.name)}`;
+  const members = new Map<string, T[]>();
+  for (const item of items) {
+    const key = keyOf(item);
+    const group = members.get(key);
+    if (group === undefined) {
+      members.set(key, [item]);
+    }
+    else {
+      group.push(item);
+    }
+  }
+
+  const parts: ShoppingGroup<T>[] = [];
+  const emitted = new Set<string>();
+  for (const item of items) {
+    const key = keyOf(item);
+    if (emitted.has(key)) {
+      continue;
+    }
+    emitted.add(key);
+    const group = members.get(key) ?? [item];
+    parts.push(group.length === 1 ? { title: '', items: group } : { title: commonTitle(group), items: group });
+  }
+  return parts;
+}
+
 /** Что можно изменить у продукта при работе со списком: количество, отметку «куплено» или и то и другое. */
 export type ShoppingChanges = Readonly<Partial<Pick<ShoppingItem, 'count' | 'check'>>>;
 

@@ -2,7 +2,7 @@ import { createConfigApp } from './app/createConfigApp';
 import { createScheduleApp } from './app/createScheduleApp';
 import { createShoppingApp } from './app/createShoppingApp';
 import { createTabsApp } from './app/createTabsApp';
-import { createTodoApp } from './app/createTodoApp';
+import { createDailyTodoApp, createTodoApp } from './app/createTodoApp';
 import { systemClock } from './services/clock';
 import { createSystemConfirm } from './services/confirm';
 import { createBrowserConfigFile } from './services/configFile';
@@ -12,6 +12,7 @@ import {
   createKeyValueStorage,
   createScheduleStorage,
   createShoppingStorage,
+  createTabStorage,
   createTodoStorage,
 } from './services/storage';
 import { createTicker } from './services/ticker';
@@ -30,8 +31,14 @@ const SCHEDULE_STORAGE_KEY = 'day-schedule';
 /** Ключ списка задач: JSON-массив объектов {check, title, dateStart, dateEnd}. */
 const TODO_STORAGE_KEY = 'todo-list';
 
+/** Ключ списка ежедневных задач: записи того же вида, что у списка задач. */
+const DAILY_STORAGE_KEY = 'daily-list';
+
 /** Ключ списка покупок: JSON-массив объектов {name, count, unit, check}. */
 const SHOPPING_STORAGE_KEY = 'shopping-list';
+
+/** Ключ активной вкладки: id вкладки текстом — при следующем открытии страницы она откроется снова. */
+const TAB_STORAGE_KEY = 'active-tab';
 
 /** Адрес service worker относительно страницы: кэширует оболочку приложения для работы без сети. */
 const SERVICE_WORKER_URL = 'sw.js';
@@ -71,6 +78,22 @@ const todoApp = createTodoApp({
   }),
 });
 
+const dailyApp = createDailyTodoApp({
+  input: getRequiredElement('daily-input', HTMLInputElement),
+  addButton: getRequiredElement('daily-add', HTMLButtonElement),
+  clearButton: getRequiredElement('daily-clear', HTMLButtonElement),
+  list: getRequiredElement('daily-list', HTMLElement),
+  storage: createTodoStorage(DAILY_STORAGE_KEY),
+  clock: systemClock,
+  confirmDialog: createSystemConfirm(),
+  ticker: createTicker(),
+  view: createTodoView({
+    list: getRequiredElement('daily-list', HTMLElement),
+    storageWarning: getRequiredElement('daily-storage-warning', HTMLElement),
+    clearButton: getRequiredElement('daily-clear', HTMLButtonElement),
+  }),
+});
+
 const shoppingApp = createShoppingApp({
   input: getRequiredElement('shopping-input', HTMLTextAreaElement),
   list: getRequiredElement('shopping-list', HTMLElement),
@@ -83,8 +106,9 @@ const shoppingApp = createShoppingApp({
 });
 
 /**
- * Вкладки в порядке переключателя. Первая активна при загрузке, если в адресе
- * страницы не задана другая (?tab=todo); id вкладок — те, что попадают в адрес и заголовок.
+ * Вкладки в порядке переключателя. Первая активна при загрузке, если ни адрес страницы (?tab=todo),
+ * ни запомненная при прошлом переключении вкладка не задают другую; id вкладок — те, что попадают
+ * в адрес, в заголовок и в хранилище.
  */
 const TAB_DEFINITIONS: readonly TabDefinition[] = [
   {
@@ -98,6 +122,11 @@ const TAB_DEFINITIONS: readonly TabDefinition[] = [
     panel: getRequiredElement('panel-todo', HTMLElement),
   },
   {
+    id: 'daily',
+    button: getRequiredElement('tab-daily', HTMLButtonElement),
+    panel: getRequiredElement('panel-daily', HTMLElement),
+  },
+  {
     id: 'shopping',
     button: getRequiredElement('tab-shopping', HTMLButtonElement),
     panel: getRequiredElement('panel-shopping', HTMLElement),
@@ -107,11 +136,17 @@ const TAB_DEFINITIONS: readonly TabDefinition[] = [
 const tabsApp = createTabsApp({
   definitions: TAB_DEFINITIONS,
   location: createBrowserPageLocation(),
+  storage: createTabStorage(TAB_STORAGE_KEY),
   onSwitch(id) {
     // Расписание обновляется по таймеру; при возврате на его вкладку обновляем сразу,
     // чтобы не ждать следующей границы минуты.
     if (id === 'schedule') {
       scheduleApp.refresh();
+    }
+    // Ежедневные задачи ждут полуночи по таймеру; при открытии вкладки смена суток
+    // проверяется сразу — страница могла спать в этот момент.
+    if (id === 'daily') {
+      dailyApp.refresh();
     }
     // Список покупок перечитывает хранилище при каждом открытии вкладки.
     if (id === 'shopping') {
@@ -122,16 +157,18 @@ const tabsApp = createTabsApp({
 
 scheduleApp.start();
 todoApp.start();
+dailyApp.start();
 shoppingApp.start();
 
-// Вкладка из адреса страницы открывается после запуска приложений вкладок:
+// Вкладка из адреса страницы или запомненная открывается после запуска приложений вкладок:
 // при переключении они получают уведомление, как при обычном переключении.
 tabsApp.start();
 
 createConfigApp({
   saveButton: getRequiredElement('config-save', HTMLButtonElement),
   loadButton: getRequiredElement('config-load', HTMLButtonElement),
-  keys: [SCHEDULE_STORAGE_KEY, TODO_STORAGE_KEY, SHOPPING_STORAGE_KEY],
+  // Ключ active-tab — состояние интерфейса, а не данные: в конфигурацию он не входит.
+  keys: [SCHEDULE_STORAGE_KEY, TODO_STORAGE_KEY, DAILY_STORAGE_KEY, SHOPPING_STORAGE_KEY],
   storage: createKeyValueStorage(),
   file: createBrowserConfigFile(),
   clock: systemClock,
@@ -146,6 +183,8 @@ createConfigApp({
     scheduleApp.start();
     todoApp.stop();
     todoApp.start();
+    dailyApp.stop();
+    dailyApp.start();
     shoppingApp.stop();
     shoppingApp.start();
   },

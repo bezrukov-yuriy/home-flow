@@ -247,3 +247,104 @@ describe('createShoppingView', () => {
     expect(elements.storageWarning.hidden).toBe(true);
   });
 });
+
+describe('createShoppingView: subgroups', () => {
+  afterEach(() => {
+    document.body.innerHTML = '';
+  });
+
+  /** Строки продуктов в порядке документа — подгруппы не меняют этот порядок. */
+  function rowsOf(list: HTMLElement): Element[] {
+    return [...list.querySelectorAll('li.purchase')];
+  }
+
+  it('products with the same beginning of the name are shown in a subgroup at the place of the first one', () => {
+    const elements = makeElements();
+    const view = createShoppingView(elements);
+
+    view.render(entriesOf('огурцы - 1 кг\nхлеб - 1 шт\nогурцы маринованные - 1 банка'), []);
+
+    expect(elements.list.children.length).toBe(2);
+    const group = elements.list.children[0];
+    expect(group?.tagName).toBe('LI');
+    expect(group?.className).toBe('purchase-group');
+    // Подгруппа: заголовок с общим началом названий и вложенный список строк.
+    expect(group?.children.length).toBe(2);
+    expect(group?.children[0]?.className).toBe('purchase-group-title');
+    expect(group?.children[0]?.textContent).toBe('огурцы');
+    expect(group?.children[1]?.tagName).toBe('UL');
+    expect(group?.children[1]?.className).toBe('purchase-group-list');
+    expect([...(group?.children[1]?.children ?? [])].map((li) => li.className)).toEqual(['purchase', 'purchase']);
+    expect([...elements.list.querySelectorAll('.purchase-name')].map((node) => node.textContent)).toEqual([
+      'огурцы',
+      'огурцы маринованные',
+      'хлеб',
+    ]);
+    expect(row(elements.list, 1)?.name?.textContent).toBe('хлеб');
+  });
+
+  it('a subgroup appears with a second product of the same beginning and disappears with it; rows are reused', () => {
+    const elements = makeElements();
+    const view = createShoppingView(elements);
+    view.render(entriesOf('огурцы - 1 кг'), []);
+    const cucumber = row(elements.list, 0)?.li;
+    expect(elements.list.querySelector('.purchase-group')).toBeNull();
+
+    view.render(entriesOf('огурцы - 1 кг\nогурцы маринованные - 1 банка'), []);
+
+    expect(elements.list.children[0]?.className).toBe('purchase-group');
+    expect(elements.list.querySelector('li.purchase')).toBe(cucumber);
+
+    view.render(entriesOf('огурцы - 1 кг'), []);
+
+    expect(elements.list.querySelector('.purchase-group')).toBeNull();
+    expect(row(elements.list, 0)?.li).toBe(cucumber);
+  });
+
+  it('different beginnings give no subgroups: the list stays flat', () => {
+    const elements = makeElements();
+    const view = createShoppingView(elements);
+
+    view.render(entriesOf('огурцы - 1 кг\nхлеб - 1 шт\nмолоко - 5л'), []);
+
+    expect(elements.list.querySelector('.purchase-group')).toBeNull();
+    expect(elements.list.children.length).toBe(3);
+  });
+
+  it('a checked product is not grouped with an unchecked one; the heading itself gives no product', () => {
+    const elements = makeElements();
+    const view = createShoppingView(elements);
+    const entries = entriesOf('молоко - 5л\nхлеб - 1 шт\nмолоко топлёное - 1л');
+    view.render(entries, []);
+    const milk = entries[0];
+    if (milk === undefined) {
+      throw new Error('продукты не разобрались');
+    }
+
+    expect(view.itemFor(elements.list.querySelector('.purchase-group-title'))).toBeNull();
+    expect(view.itemFor(rowsOf(elements.list)[1] ?? null)).toBe(entries[2]);
+    expect(view.itemFor(rowsOf(elements.list)[1]?.querySelector('.purchase-check') ?? null)).toBe(entries[2]);
+
+    const update = updateShoppingItem(entries, milk, { check: true });
+    view.render(sortShopping(update?.items ?? []), []);
+
+    expect(elements.list.querySelector('.purchase-group')).toBeNull();
+    expect(rowsOf(elements.list).map((li) => li.className)).toEqual(['purchase', 'purchase', 'purchase done']);
+    expect(view.itemFor(rowsOf(elements.list)[2] ?? null)).toBe(update?.item ?? null);
+  });
+
+  it('focusCheck moves focus to the checkbox inside a subgroup', () => {
+    const elements = makeElements();
+    const view = createShoppingView(elements);
+    const entries = entriesOf('молоко - 5л\nмолоко топлёное - 1л');
+    view.render(entries, []);
+    const second = entries[1];
+    if (second === undefined) {
+      throw new Error('продукты не разобрались');
+    }
+
+    view.focusCheck(second);
+
+    expect(document.activeElement).toBe(rowsOf(elements.list)[1]?.querySelector('.purchase-check'));
+  });
+});

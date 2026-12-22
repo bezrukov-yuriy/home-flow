@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { formatRemaining, msUntilNextMinute } from './format';
+import { formatRemaining, msUntilNextDay, msUntilNextMinute } from './format';
 
 describe('formatRemaining', () => {
   it('returns "сейчас" for values below one minute', () => {
@@ -34,5 +34,18 @@ describe('msUntilNextMinute', () => {
 
     const now10 = new Date(2026, 11, 15, 12, 0, 10, 0);
     expect(msUntilNextMinute(now10, 0)).toBe(50_000);
+  });
+});
+
+describe('msUntilNextDay', () => {
+  it('computes ms until the next local midnight plus grace', () => {
+    expect(msUntilNextDay(new Date(2026, 11, 15, 23, 59, 0, 0))).toBe(60_100);
+    expect(msUntilNextDay(new Date(2026, 11, 15, 12, 0, 0, 0))).toBe(12 * 3_600_000 + 100);
+    expect(msUntilNextDay(new Date(2026, 11, 15, 12, 0, 0, 0), 0)).toBe(12 * 3_600_000);
+  });
+
+  it('crosses the end of a month and the end of a year', () => {
+    expect(msUntilNextDay(new Date(2026, 11, 31, 23, 0, 0, 0), 0)).toBe(3_600_000);
+    expect(msUntilNextDay(new Date(2026, 1, 28, 23, 0, 0, 0), 0)).toBe(3_600_000);
   });
 });

@@ -18,3 +18,9 @@ export function formatRemaining(remainingMs: number): string {
 export function msUntilNextMinute(now: Date, graceMs = 100): number {
   return 60_000 - (now.getTime() % 60_000) + graceMs;
 }
+
+/** Вычисляет миллисекунды до ближайшей полуночи по местному времени плюс graceMs. */
+export function msUntilNextDay(now: Date, graceMs = 100): number {
+  const midnight = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1);
+  return midnight.getTime() - now.getTime() + graceMs;
+}

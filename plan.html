@@ -5,7 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
       <meta
       name="description"
-      content="Режим дня: ближайшее событие распорядка, сколько до него осталось, список задач и список покупок"
+      content="Режим дня: ближайшее событие распорядка, сколько до него осталось, список задач, ежедневные задачи и список покупок"
     />
     <title>homeFlow - schedule</title>
     <link rel="icon" href="/icons/icon.svg" type="image/svg+xml" />
@@ -45,6 +45,17 @@
             tabindex="-1"
           >
             Задачи
+          </button>
+          <button
+            id="tab-daily"
+            class="tab"
+            type="button"
+            role="tab"
+            aria-selected="false"
+            aria-controls="panel-daily"
+            tabindex="-1"
+          >
+            Ежедневные задачи
           </button>
           <button
             id="tab-shopping"
@@ -163,6 +174,38 @@
 
         <div class="todo-footer">
           <button id="todo-clear" class="todo-clear" type="button" disabled>Очистить всё</button>
+        </div>
+      </section>
+
+      <section id="panel-daily" role="tabpanel" aria-labelledby="tab-daily" hidden>
+        <div class="todo-add">
+          <label class="visually-hidden" for="daily-input">Новая ежедневная задача</label>
+          <input
+            id="daily-input"
+            class="todo-input"
+            type="text"
+            placeholder="Новая задача"
+            autocomplete="off"
+            enterkeyhint="done"
+          />
+          <button
+            id="daily-add"
+            class="todo-add-button"
+            type="button"
+            aria-label="Добавить ежедневную задачу"
+            title="Добавить"
+          >😊</button>
+        </div>
+        <p class="hint">Отметка «выполнено» у ежедневных задач сбрасывается каждый день в 00:00</p>
+
+        <p id="daily-storage-warning" class="notice notice-warning" hidden>
+          Ежедневные задачи не сохранятся после закрытия страницы: браузер запретил этому сайту хранилище.
+        </p>
+
+        <ul id="daily-list" class="todo-list" aria-label="Ежедневные задачи"></ul>
+
+        <div class="todo-footer">
+          <button id="daily-clear" class="todo-clear" type="button" disabled>Очистить всё</button>
         </div>
       </section>
 

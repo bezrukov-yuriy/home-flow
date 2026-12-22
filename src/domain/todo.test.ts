@@ -4,6 +4,7 @@ import {
   addTodo,
   parseTodos,
   pruneTodos,
+  resetDailyTodos,
   serializeTodos,
   sortTodos,
   toggleTodo,
@@ -230,5 +231,74 @@ describe('serializeTodos', () => {
       makeItem({ title: 'Выполненная', check: true, dateEnd: daysAgo(2).toISOString() }),
     ];
     expect(parseTodos(serializeTodos(items))).toEqual(items);
+  });
+});
+
+describe('resetDailyTodos', () => {
+  /** Выполненная задача с датой выполнения dateEnd. */
+  function doneAt(dateEnd: Date, title = 'Задача'): TodoItem {
+    return makeItem({ title, check: true, dateEnd: dateEnd.toISOString() });
+  }
+
+  it('unchecks tasks done on another day: check is false and dateEnd is empty', () => {
+    const yesterday = doneAt(new Date(2026, 11, 14, 18, 30), 'Вчера');
+    const lastWeek = doneAt(new Date(2026, 11, 8, 9, 0), 'Неделю назад');
+
+    expect(resetDailyTodos([yesterday, lastWeek], NOW)).toEqual([
+      { ...yesterday, check: false, dateEnd: '' },
+      { ...lastWeek, check: false, dateEnd: '' },
+    ]);
+  });
+
+  it('keeps tasks done today and unfinished tasks as the same objects', () => {
+    const afterMidnight = doneAt(new Date(2026, 11, 15, 0, 0), 'После полуночи');
+    const open = makeItem({ title: 'Открытая' });
+
+    const result = resetDailyTodos([afterMidnight, open], NOW);
+
+    expect(result).toEqual([afterMidnight, open]);
+    expect(result[0]).toBe(afterMidnight);
+    expect(result[1]).toBe(open);
+  });
+
+  it('returns the very same array when there is nothing to reset', () => {
+    const today = doneAt(new Date(2026, 11, 15, 11, 59));
+    const open = makeItem();
+    const items = [today, open];
+
+    expect(resetDailyTodos(items, NOW)).toBe(items);
+    expect(resetDailyTodos([], NOW)).toEqual([]);
+  });
+
+  it('a check without a date, or with an invalid one, is reset: it is unknown when it was set', () => {
+    const undated = makeItem({ check: true, dateEnd: '' });
+    const invalid = makeItem({ check: true, dateEnd: 'not-a-date' });
+
+    expect(resetDailyTodos([undated], NOW)).toEqual([{ ...undated, check: false, dateEnd: '' }]);
+    expect(resetDailyTodos([invalid], NOW)).toEqual([{ ...invalid, check: false, dateEnd: '' }]);
+  });
+
+  it('the day changes at local midnight', () => {
+    const lateEvening = doneAt(new Date(2026, 11, 15, 23, 59));
+
+    expect(resetDailyTodos([lateEvening], new Date(2026, 11, 15, 23, 59, 59))).toEqual([lateEvening]);
+    expect(resetDailyTodos([lateEvening], new Date(2026, 11, 16, 0, 0, 0))).toEqual([
+      { ...lateEvening, check: false, dateEnd: '' },
+    ]);
+  });
+
+  it('after the reset the list is in display order and the input is not mutated', () => {
+    const finishedOn = new Date(2026, 11, 14, 18).toISOString();
+    const older = makeItem({ title: 'Старая', dateStart: new Date(2026, 11, 1, 9).toISOString(), check: true, dateEnd: finishedOn });
+    const newer = makeItem({ title: 'Новая', dateStart: new Date(2026, 11, 14, 9).toISOString(), check: true, dateEnd: finishedOn });
+    const today = makeItem({ title: 'Сегодня', check: true, dateEnd: new Date(2026, 11, 15, 10).toISOString() });
+    const input = [older, today, newer];
+
+    const result = resetDailyTodos(input, NOW);
+
+    // Невыполненные — от новых к старым, выполненные сегодня — в конце списка.
+    expect(result.map((item) => item.title)).toEqual(['Новая', 'Старая', 'Сегодня']);
+    expect(result[2]).toBe(today);
+    expect(input.map((item) => item.check)).toEqual([true, true, true]);
   });
 });

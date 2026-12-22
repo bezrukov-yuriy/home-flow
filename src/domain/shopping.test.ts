@@ -1,8 +1,10 @@
 import { describe, expect, it } from 'vitest';
-import type { ShoppingEntry, ShoppingItem } from './shopping';
+import type { ShoppingEntry, ShoppingGroup, ShoppingItem } from './shopping';
 import {
   formatCount,
+  groupShopping,
   keepShoppingChecks,
+  namePrefix,
   parseShopping,
   parseStoredShopping,
   replaceShoppingLine,
@@ -318,5 +320,90 @@ describe('serializeShopping', () => {
   it('round-trips through parseStoredShopping', () => {
     const items = [makeItem(), makeItem({ name: 'Яйца', count: 12, unit: '', check: true })];
     expect(parseStoredShopping(serializeShopping(items))).toEqual(items);
+  });
+});
+
+describe('namePrefix', () => {
+  it('takes the first three characters of the name regardless of case and edge spaces', () => {
+    expect(namePrefix('огурцы')).toBe('огу');
+    expect(namePrefix('  Молоко ')).toBe('мол');
+    expect(namePrefix('МОЛОКО')).toBe('мол');
+  });
+
+  it('a name shorter than three characters is its own prefix', () => {
+    expect(namePrefix('лук')).toBe('лук');
+    expect(namePrefix('ук')).toBe('ук');
+  });
+});
+
+describe('groupShopping', () => {
+  /** Части списка по одной в строке: «заголовок[названия…]» или название одиночного продукта. */
+  function outline(parts: readonly ShoppingGroup[]): string[] {
+    return parts.map((part) =>
+      part.title === ''
+        ? String(part.items[0]?.name)
+        : `${part.title}[${part.items.map((item) => item.name).join('|')}]`,
+    );
+  }
+
+  it('products with the same beginning go together, at the place of the first one; the rest keep their order', () => {
+    const entries = parseShopping('огурцы - 1 кг\nхлеб - 1 шт\nогурцы маринованные - 1 банка\nмолоко - 5л').entries;
+
+    expect(outline(groupShopping(entries))).toEqual(['огурцы[огурцы|огурцы маринованные]', 'хлеб', 'молоко']);
+  });
+
+  it('a product with a unique beginning is a part without a title holding the same object', () => {
+    const bread = makeItem({ name: 'хлеб' });
+    const milk = makeItem({ name: 'молоко' });
+
+    const parts = groupShopping([bread, milk]);
+
+    expect(outline(parts)).toEqual(['хлеб', 'молоко']);
+    expect(parts[0]?.title).toBe('');
+    expect(parts[0]?.items[0]).toBe(bread);
+  });
+
+  it('the title is the common beginning of the names, without a trailing space', () => {
+    const entries = parseShopping('помидоры маленькие - 1 шт\nпомидоры большие - 1 кг').entries;
+
+    expect(groupShopping(entries)[0]?.title).toBe('помидоры');
+  });
+
+  it('letter case does not keep products apart; the title takes the letters of the first name', () => {
+    const entries = parseShopping('Молоко - 5л\nмолоко топлёное - 1л').entries;
+
+    expect(outline(groupShopping(entries))).toEqual(['Молоко[Молоко|молоко топлёное]']);
+  });
+
+  it('a short name groups only with names that start with it', () => {
+    const entries = parseShopping('лук - 1 кг\nукроп - 1 пучок\nлук-порей - 1 пучок').entries;
+
+    expect(outline(groupShopping(entries))).toEqual(['лук[лук|лук-порей]', 'укроп']);
+  });
+
+  it('a marked product is not grouped with an unmarked one with the same beginning', () => {
+    const entries = parseShopping('молоко - 5л\nхлеб - 1 шт\nмолоко топлёное - 1л').entries;
+    const milk = entries[0];
+    const bakedMilk = entries[2];
+    if (milk === undefined || bakedMilk === undefined) {
+      throw new Error('продукты не разобрались');
+    }
+
+    const oneMarked = updateShoppingItem(entries, milk, { check: true });
+    expect(outline(groupShopping(sortShopping(oneMarked?.items ?? [])))).toEqual(['хлеб', 'молоко топлёное', 'молоко']);
+
+    const bothMarked = updateShoppingItem(oneMarked?.items ?? [], bakedMilk, { check: true });
+    expect(outline(groupShopping(sortShopping(bothMarked?.items ?? [])))).toEqual(['хлеб', 'молоко[молоко|молоко топлёное]']);
+  });
+
+  it('an empty list gives no parts; the input array stays the same', () => {
+    const entries = parseShopping('огурцы - 1 кг\nогурцы маринованные - 1 банка').entries;
+    const before = [...entries];
+
+    expect(groupShopping([])).toEqual([]);
+
+    groupShopping(entries);
+
+    expect(entries).toEqual(before);
   });
 });
