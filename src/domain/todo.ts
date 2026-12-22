@@ -1,0 +1,161 @@
+/**
+ * Список задач: чистая логика без DOM, хранилища и таймеров.
+ * Текущее время всегда передаётся параметром now.
+ */
+
+/** Одна задача. Формат совпадает с элементами массива в хранилище (ключ `todo-list`). */
+export interface TodoItem {
+  /** Выполнена ли задача. */
+  readonly check: boolean;
+  /** Текст задачи. */
+  readonly title: string;
+  /** Дата создания — строка ISO. */
+  readonly dateStart: string;
+  /** Дата выполнения — строка ISO; пустая строка, пока задача не выполнена. */
+  readonly dateEnd: string;
+}
+
+/** Сколько дней после выполнения задача остаётся в списке. */
+export const TODO_KEEP_DAYS = 7;
+
+const MS_PER_DAY = 24 * 60 * 60 * 1000;
+const TODO_KEEP_MS = TODO_KEEP_DAYS * MS_PER_DAY;
+
+/** Момент времени из ISO-строки; для некорректной строки — 0, чтобы сортировка не ломалась. */
+function timestamp(iso: string): number {
+  const ms = Date.parse(iso);
+  return Number.isNaN(ms) ? 0 : ms;
+}
+
+/** Выполнена ли задача настолько давно, что её пора удалить. */
+function isExpired(item: TodoItem, now: Date): boolean {
+  if (!item.check || item.dateEnd === '') {
+    return false;
+  }
+  const ageMs = now.getTime() - Date.parse(item.dateEnd);
+  return !Number.isNaN(ageMs) && ageMs > TODO_KEEP_MS;
+}
+
+function isTodoItem(value: unknown): value is TodoItem {
+  return (
+    typeof value === 'object' &&
+    value !== null &&
+    'check' in value &&
+    typeof value.check === 'boolean' &&
+    'title' in value &&
+    typeof value.title === 'string' &&
+    value.title.trim() !== '' &&
+    'dateStart' in value &&
+    typeof value.dateStart === 'string' &&
+    'dateEnd' in value &&
+    typeof value.dateEnd === 'string'
+  );
+}
+
+/**
+ * Упорядочивает задачи: невыполненные — от новых к старым,
+ * выполненные — в конце списка, от старых к новым (только что выполненная — в самом низу).
+ * Исходный массив не меняется.
+ */
+export function sortTodos(items: readonly TodoItem[]): readonly TodoItem[] {
+  return [...items].sort((a, b) => {
+    if (a.check !== b.check) {
+      return a.check ? 1 : -1;
+    }
+    if (a.check) {
+      return timestamp(a.dateEnd) - timestamp(b.dateEnd);
+    }
+    return timestamp(b.dateStart) - timestamp(a.dateStart);
+  });
+}
+
+/** Добавляет задачу в начало списка. Пустой заголовок не добавляется — возвращается тот же массив. */
+export function addTodo(
+  items: readonly TodoItem[],
+  title: string,
+  now: Date,
+): readonly TodoItem[] {
+  const trimmed = title.trim();
+  if (trimmed === '') {
+    return items;
+  }
+  const item: TodoItem = {
+    check: false,
+    title: trimmed,
+    dateStart: now.toISOString(),
+    dateEnd: '',
+  };
+  return sortTodos([item, ...items]);
+}
+
+/** Результат переключения отметки выполнения. */
+export interface ToggleTodoResult {
+  readonly items: readonly TodoItem[];
+  /** Обновлённая задача — новый объект, не тот, что был передан. */
+  readonly item: TodoItem;
+}
+
+/**
+ * Переключает отметку выполнения.
+ * Выполненная задача получает dateEnd и уходит в конец списка;
+ * снявшая отметку теряет dateEnd и возвращается к невыполненным.
+ * Возвращает null, если задачи нет в списке. Исходный массив не меняется.
+ */
+export function toggleTodo(
+  items: readonly TodoItem[],
+  target: TodoItem,
+  now: Date,
+): ToggleTodoResult | null {
+  if (!items.includes(target)) {
+    return null;
+  }
+  const item: TodoItem = target.check
+    ? { ...target, check: false, dateEnd: '' }
+    : { ...target, check: true, dateEnd: now.toISOString() };
+  const next = items.map((current) => (current === target ? item : current));
+  return { items: sortTodos(next), item };
+}
+
+/** Удаляет выполненные задачи, которые выполнены более чем TODO_KEEP_DAYS назад. */
+export function pruneTodos(items: readonly TodoItem[], now: Date): readonly TodoItem[] {
+  return items.filter((item) => !isExpired(item, now));
+}
+
+/** Читает список из JSON-текста хранилища. null — если это не массив; некорректные элементы пропускаются. */
+export function parseTodos(text: string): readonly TodoItem[] | null {
+  let raw: unknown;
+  try {
+    raw = JSON.parse(text);
+  }
+  catch {
+    return null;
+  }
+  if (!Array.isArray(raw)) {
+    return null;
+  }
+  const entries: readonly unknown[] = raw;
+  const items: TodoItem[] = [];
+  for (const entry of entries) {
+    if (isTodoItem(entry)) {
+      items.push({
+        check: entry.check,
+        title: entry.title,
+        dateStart: entry.dateStart,
+        dateEnd: entry.dateEnd,
+      });
+    }
+  }
+  return items;
+}
+
+/** Записывает список в JSON-текст для хранилища: только четыре свойства задачи. */
+export function serializeTodos(items: readonly TodoItem[]): string {
+  return JSON.stringify(
+    items.map((item) => ({
+      check: item.check,
+      title: item.title,
+      dateStart: item.dateStart,
+      dateEnd: item.dateEnd,
+    })),
+  );
+}

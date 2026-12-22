@@ -1,0 +1,5 @@
+# dist/ не игнорируется: сборка публикуется в репозитории, из неё отдаётся GitHub Pages
+node_modules/
+coverage/
+*.log
+.DS_Store

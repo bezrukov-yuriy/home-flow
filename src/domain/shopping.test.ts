@@ -1,0 +1,322 @@
+import { describe, expect, it } from 'vitest';
+import type { ShoppingEntry, ShoppingItem } from './shopping';
+import {
+  formatCount,
+  keepShoppingChecks,
+  parseShopping,
+  parseStoredShopping,
+  replaceShoppingLine,
+  serializeShopping,
+  shoppingText,
+  SHOPPING_FORMAT_MESSAGE,
+  SHOPPING_NAME_MESSAGE,
+  sortShopping,
+  updateShoppingItem,
+} from './shopping';
+
+const USER_EXAMPLE = [
+  'огурцы - 1 кг',
+  'помидоры маленькие - 1 шт',
+  'помидоры большие - 1 кг',
+  'хлеб - 1 шт',
+  'молоко - 5л',
+  'макароны паутинка - 1 упаковка',
+  'бананы - 1 кг',
+  'яйца - 1 упаковка',
+].join('\n');
+
+function makeItem(overrides: Partial<ShoppingItem> = {}): ShoppingItem {
+  return { name: 'Огурцы', count: 1, unit: 'кг', check: false, ...overrides };
+}
+
+/** Продукты разбора в виде [name, count, unit, check]. */
+function rows(text: string): (string | number | boolean)[][] {
+  return parseShopping(text).entries.map((entry) => [entry.name, entry.count, entry.unit, entry.check]);
+}
+
+describe('parseShopping', () => {
+  it('reads the user example: names with spaces, units after a space and glued to the number', () => {
+    expect(rows(USER_EXAMPLE)).toEqual([
+      ['огурцы', 1, 'кг', false],
+      ['помидоры маленькие', 1, 'шт', false],
+      ['помидоры большие', 1, 'кг', false],
+      ['хлеб', 1, 'шт', false],
+      ['молоко', 5, 'л', false],
+      ['макароны паутинка', 1, 'упаковка', false],
+      ['бананы', 1, 'кг', false],
+      ['яйца', 1, 'упаковка', false],
+    ]);
+  });
+
+  it('numbers: integers, decimals with a dot or a comma, zero', () => {
+    expect(rows('сахар - 0,5 кг\nмасло - 1.5 л\nсоль - 0 шт\nяйца - 10')).toEqual([
+      ['сахар', 0.5, 'кг', false],
+      ['масло', 1.5, 'л', false],
+      ['соль', 0, 'шт', false],
+      ['яйца', 10, '', false],
+    ]);
+  });
+
+  it('spaces around the dash and the number are optional', () => {
+    expect(rows('хлеб-1шт\nогурцы  -  2  кг  \nмолоко- 3 л')).toEqual([
+      ['хлеб', 1, 'шт', false],
+      ['огурцы', 2, 'кг', false],
+      ['молоко', 3, 'л', false],
+    ]);
+  });
+
+  it('a name may contain a dash: the split is at the last dash followed by a number', () => {
+    expect(rows('Кофе 3-в-1 - 2 шт\nМолоко 3-5% - 1 л')).toEqual([
+      ['Кофе 3-в-1', 2, 'шт', false],
+      ['Молоко 3-5%', 1, 'л', false],
+    ]);
+  });
+
+  it('skips blank lines, accepts CRLF, and numbers lines as they are in the text', () => {
+    const result = parseShopping('\r\nогурцы - 1 кг\r\n   \r\nхлеб - 1 шт\r\n');
+
+    expect(result.issues).toEqual([]);
+    expect(result.entries.map((entry) => [entry.id, entry.line, entry.name])).toEqual([
+      ['line-2', 2, 'огурцы'],
+      ['line-4', 4, 'хлеб'],
+    ]);
+  });
+
+  it('a line without a dash and a number is reported with the format message and its own number', () => {
+    const result = parseShopping('огурцы - 1 кг\nогурцы 1 кг\nмолоко топлёное');
+
+    expect(result.entries.length).toBe(1);
+    expect(result.issues).toEqual([
+      { line: 2, text: 'огурцы 1 кг', message: SHOPPING_FORMAT_MESSAGE },
+      { line: 3, text: 'молоко топлёное', message: SHOPPING_FORMAT_MESSAGE },
+    ]);
+  });
+
+  it('a line without a name is reported separately; a dash left in the name is a format error; issues keep the line as typed', () => {
+    const result = parseShopping('огурцы - 1 кг\n   - 1 кг\n-- 2 кг');
+
+    expect(result.issues).toEqual([
+      { line: 2, text: '   - 1 кг', message: SHOPPING_NAME_MESSAGE },
+      { line: 3, text: '-- 2 кг', message: SHOPPING_FORMAT_MESSAGE },
+    ]);
+  });
+
+  it('a negative or a text amount does not parse as a product', () => {
+    const result = parseShopping('огурцы - -1 кг\nхлеб - много');
+
+    expect(result.entries).toEqual([]);
+    expect(result.issues.map((issue) => issue.line)).toEqual([1, 2]);
+    expect(result.issues.map((issue) => issue.message)).toEqual([SHOPPING_FORMAT_MESSAGE, SHOPPING_FORMAT_MESSAGE]);
+  });
+
+  it('empty text gives no products and no issues', () => {
+    expect(parseShopping('')).toEqual({ entries: [], issues: [] });
+    expect(parseShopping('  \n\n')).toEqual({ entries: [], issues: [] });
+  });
+
+  it('the same name in two lines gives two products', () => {
+    expect(rows('помидоры - 1 шт\nпомидоры - 500 г')).toEqual([
+      ['помидоры', 1, 'шт', false],
+      ['помидоры', 500, 'г', false],
+    ]);
+  });
+});
+
+describe('formatCount and shoppingText', () => {
+  it('a number is written without extra zeros and a unit follows after a space', () => {
+    expect(formatCount(1)).toBe('1');
+    expect(formatCount(0.5)).toBe('0.5');
+    expect(shoppingText([makeItem(), makeItem({ name: 'Сахар', count: 0.5 }), makeItem({ name: 'Яйца', count: 10, unit: '' })])).toBe(
+      'Огурцы - 1 кг\nСахар - 0.5 кг\nЯйца - 10',
+    );
+    expect(shoppingText([])).toBe('');
+  });
+
+  it('text of the parsed list matches the canonical text of the products', () => {
+    const entries = parseShopping(USER_EXAMPLE).entries;
+    expect(shoppingText(entries)).toBe(
+      'огурцы - 1 кг\nпомидоры маленькие - 1 шт\nпомидоры большие - 1 кг\nхлеб - 1 шт\nмолоко - 5 л\nмакароны паутинка - 1 упаковка\nбананы - 1 кг\nяйца - 1 упаковка',
+    );
+  });
+});
+
+describe('replaceShoppingLine', () => {
+  it('replaces only the line with the given number', () => {
+    expect(replaceShoppingLine('огурцы - 1 кг\n\nхлеб - 1 шт', 3, 'хлеб - 2 шт')).toBe('огурцы - 1 кг\n\nхлеб - 2 шт');
+    expect(replaceShoppingLine('огурцы - 1 кг', 1, 'огурцы - 2 кг')).toBe('огурцы - 2 кг');
+  });
+
+  it('an empty text and a number outside the text leave the text unchanged', () => {
+    expect(replaceShoppingLine('огурцы - 1 кг', 0, 'x')).toBe('огурцы - 1 кг');
+    expect(replaceShoppingLine('огурцы - 1 кг', 2, 'x')).toBe('огурцы - 1 кг');
+    expect(replaceShoppingLine('', 1, 'x')).toBe('');
+    expect(replaceShoppingLine('огурцы - 1 кг', -1, 'x')).toBe('огурцы - 1 кг');
+  });
+});
+
+describe('keepShoppingChecks', () => {
+  const previous: readonly ShoppingItem[] = [
+    makeItem({ name: 'огурцы', check: true }),
+    makeItem({ name: 'хлеб', count: 1, unit: 'шт' }),
+    makeItem({ name: 'молоко', count: 5, unit: 'л', check: true }),
+  ];
+
+  it('a product keeps its check when only its amount changed in the text', () => {
+    const entries = parseShopping('огурцы - 2 кг\nхлеб - 1 шт\nмолоко - 5л').entries;
+
+    expect(keepShoppingChecks(entries, previous).map((entry) => [entry.name, entry.check])).toEqual([
+      ['огурцы', true],
+      ['хлеб', false],
+      ['молоко', true],
+    ]);
+  });
+
+  it('a renamed product is not marked; checks are matched by name, not by line number', () => {
+    const entries = parseShopping('молоко - 5л\nновый хлеб - 1 шт\nогурцы свежие - 1 кг').entries;
+
+    expect(keepShoppingChecks(entries, previous).map((entry) => [entry.name, entry.check])).toEqual([
+      ['молоко', true],
+      ['новый хлеб', false],
+      ['огурцы свежие', false],
+    ]);
+  });
+
+  it('with repeated names checks are handed out in order and only as many as were marked', () => {
+    const before = [makeItem({ name: 'помидоры', check: true }), makeItem({ name: 'помидоры', unit: 'г', check: true }), makeItem({ name: 'помидоры', unit: 'банка' })];
+    const entries = parseShopping('помидоры - 1 шт\nпомидоры - 500 г\nпомидоры - 1 банка\nпомидоры - 2 шт').entries;
+
+    expect(keepShoppingChecks(entries, before).map((entry) => entry.check)).toEqual([true, true, false, false]);
+  });
+
+  it('does not change the input arrays; unchecked previous products change nothing', () => {
+    const entries = parseShopping('огурцы - 1 кг').entries;
+    const before = [makeItem({ name: 'огурцы' })];
+
+    const kept = keepShoppingChecks(entries, before);
+
+    expect(kept[0]).toBe(entries[0]);
+    expect(entries[0]?.check).toBe(false);
+    expect(before[0]?.check).toBe(false);
+  });
+});
+
+describe('sortShopping', () => {
+  it('unmarked products come first in list order, marked ones after them, also in list order', () => {
+    const first = makeItem({ name: 'огурцы' });
+    const second = makeItem({ name: 'хлеб', check: true });
+    const third = makeItem({ name: 'молоко' });
+    const fourth = makeItem({ name: 'бананы', check: true });
+
+    expect(sortShopping([first, second, third, fourth])).toEqual([first, third, second, fourth]);
+    expect(sortShopping([])).toEqual([]);
+    expect([first, second, third, fourth]).toEqual([first, second, third, fourth]);
+  });
+});
+
+describe('updateShoppingItem', () => {
+  it('changes the count and returns a new product, keeping the others as the same objects in place', () => {
+    const first = makeItem({ name: 'огурцы' });
+    const second = makeItem({ name: 'хлеб' });
+    const input = [first, second];
+
+    const update = updateShoppingItem(input, first, { count: 2 });
+
+    expect(update?.item).toEqual({ name: 'огурцы', count: 2, unit: 'кг', check: false });
+    expect(update?.items).toEqual([update?.item, second]);
+    expect(update?.items[1]).toBe(second);
+    expect(update?.item).not.toBe(first);
+    expect(input[0]).toBe(first);
+    expect(input[0]?.count).toBe(1);
+  });
+
+  it('changes the check without reordering the array', () => {
+    const first = makeItem({ name: 'огурцы' });
+    const second = makeItem({ name: 'хлеб' });
+
+    const update = updateShoppingItem([first, second], first, { check: true });
+
+    expect(update?.items.map((item) => [item.name, item.check])).toEqual([
+      ['огурцы', true],
+      ['хлеб', false],
+    ]);
+  });
+
+  it('keeps the extra fields of a list entry', () => {
+    const entry: ShoppingEntry = { ...makeItem(), id: 'line-3', line: 3 };
+
+    const update = updateShoppingItem([entry], entry, { check: true });
+
+    expect(update?.item).toEqual({ ...entry, check: true });
+  });
+
+  it('returns null for a product that is not in the list', () => {
+    expect(updateShoppingItem([], makeItem(), { check: true })).toBeNull();
+  });
+});
+
+describe('parseStoredShopping', () => {
+  it('parses an array into products with the four properties', () => {
+    const text = JSON.stringify([
+      { name: 'огурцы', count: 1, unit: 'кг', check: false },
+      { name: 'яйца', count: 2, unit: 'упаковка', check: true },
+    ]);
+
+    expect(parseStoredShopping(text)).toEqual([
+      { name: 'огурцы', count: 1, unit: 'кг', check: false },
+      { name: 'яйца', count: 2, unit: 'упаковка', check: true },
+    ]);
+  });
+
+  it('returns null for invalid JSON and for JSON that is not an array', () => {
+    expect(parseStoredShopping('')).toBeNull();
+    expect(parseStoredShopping('{oops')).toBeNull();
+    expect(parseStoredShopping('{"name":"огурцы"}')).toBeNull();
+    expect(parseStoredShopping('null')).toBeNull();
+    expect(parseStoredShopping('[]')).toEqual([]);
+  });
+
+  it('skips entries without a name or with an amount that is not a non-negative number', () => {
+    const text = JSON.stringify([
+      { name: 'огурцы', count: 1, unit: 'кг', check: false },
+      { name: '   ', count: 1, unit: 'кг', check: false },
+      { count: 1, unit: 'кг', check: false },
+      { name: 'хлеб', count: '1', unit: 'шт', check: false },
+      { name: 'молоко', count: -1, unit: 'л', check: false },
+      { name: 'соль', unit: 'шт', check: false },
+      'строка',
+      null,
+      7,
+    ]);
+
+    expect(parseStoredShopping(text)).toEqual([{ name: 'огурцы', count: 1, unit: 'кг', check: false }]);
+  });
+
+  it('a missing unit is an empty string, a missing or non-boolean check is false, extra fields are dropped', () => {
+    const text = JSON.stringify([
+      { name: 'яйца', count: 10, extra: 1 },
+      { name: 'хлеб', count: 1, unit: 5, check: 'yes' },
+      { name: 'молоко', count: 1, unit: 'л', check: true },
+    ]);
+
+    expect(parseStoredShopping(text)).toEqual([
+      { name: 'яйца', count: 10, unit: '', check: false },
+      { name: 'хлеб', count: 1, unit: '', check: false },
+      { name: 'молоко', count: 1, unit: 'л', check: true },
+    ]);
+  });
+});
+
+describe('serializeShopping', () => {
+  it('writes only the four properties of each product', () => {
+    const entry: ShoppingEntry = { ...makeItem({ name: 'С«кавычками» и \\ слэшем' }), id: 'line-1', line: 1 };
+    expect(serializeShopping([entry])).toBe(
+      JSON.stringify([{ name: 'С«кавычками» и \\ слэшем', count: 1, unit: 'кг', check: false }]),
+    );
+    expect(serializeShopping([])).toBe('[]');
+  });
+
+  it('round-trips through parseStoredShopping', () => {
+    const items = [makeItem(), makeItem({ name: 'Яйца', count: 12, unit: '', check: true })];
+    expect(parseStoredShopping(serializeShopping(items))).toEqual(items);
+  });
+});

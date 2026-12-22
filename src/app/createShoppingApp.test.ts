@@ -1,0 +1,650 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { Mock } from 'vitest';
+import type { ShoppingApp, ShoppingAppDependencies } from './createShoppingApp';
+import { createShoppingApp } from './createShoppingApp';
+import type { ShoppingEntry, ShoppingIssue } from '../domain/shopping';
+import { parseStoredShopping } from '../domain/shopping';
+import type { ShoppingView } from '../ui/shoppingView';
+import { createShoppingView } from '../ui/shoppingView';
+
+const LIST_TEXT = 'огурцы - 1 кг\nхлеб - 1 шт\nмолоко - 5л';
+
+/** Сохранённый массив в виде [name, count, unit, check]. */
+function rowsOf(text: string | null | undefined): (string | number | boolean)[][] | null {
+  if (text === null || text === undefined) {
+    return null;
+  }
+  const stored = parseStoredShopping(text);
+  return stored === null ? null : stored.map((item) => [item.name, item.count, item.unit, item.check]);
+}
+
+describe('createShoppingApp', () => {
+  /** Текст в хранилище: то, что вернёт load. */
+  let stored: string | null;
+  let storageLoadMock: Mock<() => string | null>;
+  let storageSaveMock: Mock<(text: string) => boolean>;
+  let viewRenderMock: Mock<(items: readonly ShoppingEntry[], issues: readonly ShoppingIssue[]) => void>;
+  let viewItemForMock: Mock<(target: EventTarget | null) => ShoppingEntry | null>;
+  let viewFocusCheckMock: Mock<(item: ShoppingEntry) => void>;
+  let viewSetStorageWarningMock: Mock<(visible: boolean) => void>;
+  let input: HTMLTextAreaElement;
+  let list: HTMLElement;
+  let app: ShoppingApp;
+
+  function makeDeps(overrides?: Partial<ShoppingAppDependencies>): ShoppingAppDependencies {
+    const view: ShoppingView = {
+      render: viewRenderMock,
+      itemFor: viewItemForMock,
+      focusCheck: viewFocusCheckMock,
+      setStorageWarning: viewSetStorageWarningMock,
+    };
+    const storage = { load: storageLoadMock, save: storageSaveMock };
+    return { input, list, storage, view, ...overrides };
+  }
+
+  /** Печатает текст в поле — как ввод пользователя. */
+  function type(text: string): void {
+    input.value = text;
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+  }
+
+  /** Событие от элемента строки списка: флажок (change) или поле количества (input). */
+  function listEvent(
+    type: 'change' | 'input',
+    className: 'purchase-check' | 'purchase-count',
+    value = '',
+    checked = false,
+  ): void {
+    const field = document.createElement('input');
+    field.className = className;
+    if (className === 'purchase-check') {
+      field.type = 'checkbox';
+      field.checked = checked;
+    }
+    else {
+      field.type = 'number';
+      field.value = value;
+    }
+    list.append(field);
+    field.dispatchEvent(new Event(type, { bubbles: true }));
+    field.remove();
+  }
+
+  /** Последний массив, переданный в render, в виде [name, check]. */
+  function renderedRows(): (string | boolean)[][] | undefined {
+    const last = viewRenderMock.mock.calls[viewRenderMock.mock.calls.length - 1];
+    return last === undefined ? undefined : last[0].map((item) => [item.name, item.check]);
+  }
+
+  /** Продукт приложения по названию. */
+  function item(name: string): ShoppingEntry {
+    const found = app.items().find((entry) => entry.name === name);
+    if (found === undefined) {
+      throw new Error(`продукт «${name}» не найден`);
+    }
+    return found;
+  }
+
+  /** Приложение с настоящим представлением и введённым списком — для кликов по строкам. */
+  function wiredApp(): ShoppingApp {
+    const issues = document.createElement('div');
+    const storageWarning = document.createElement('p');
+    document.body.append(issues, storageWarning);
+    const wired = createShoppingApp(makeDeps({ view: createShoppingView({ list, issues, storageWarning }) }));
+    wired.start();
+    type(LIST_TEXT);
+    return wired;
+  }
+
+  /** Элемент строки списка по классу: '.purchase-name', '.purchase-toggle' и т. п. */
+  function rowNode(index: number, className: string): HTMLElement {
+    const node = list.children[index]?.querySelector(className);
+    if (!(node instanceof HTMLElement)) {
+      throw new Error(`в строке ${index} нет ${className}`);
+    }
+    return node;
+  }
+
+  /** Флажок строки списка. */
+  function checkboxOf(index: number): HTMLInputElement {
+    const checkbox = list.children[index]?.querySelector('.purchase-check');
+    if (!(checkbox instanceof HTMLInputElement)) {
+      throw new Error(`в строке ${index} нет флажка`);
+    }
+    return checkbox;
+  }
+
+  /** Названия продуктов в порядке строк списка. */
+  function names(): (string | null)[] {
+    return [...list.querySelectorAll('.purchase-name')].map((node) => node.textContent);
+  }
+
+  /** Клик мышью: detail 1 — одиночный, 2 — повторный клик двойного щелчка. */
+  function mouseClick(target: Element, detail: number): MouseEvent {
+    const event = new MouseEvent('click', { bubbles: true, cancelable: true, detail });
+    target.dispatchEvent(event);
+    return event;
+  }
+
+  beforeEach(() => {
+    document.body.innerHTML = '';
+    input = document.createElement('textarea');
+    list = document.createElement('ul');
+    document.body.append(input, list);
+    // Хранилище как настоящее: load возвращает то, что последним записал save.
+    stored = null;
+    storageLoadMock = vi.fn<() => string | null>().mockImplementation(() => stored);
+    storageSaveMock = vi
+      .fn<(text: string) => boolean>()
+      .mockImplementation((text) => {
+        stored = text;
+        return true;
+      });
+    viewRenderMock = vi.fn<(items: readonly ShoppingEntry[], issues: readonly ShoppingIssue[]) => void>();
+    viewItemForMock = vi.fn<(target: EventTarget | null) => ShoppingEntry | null>().mockReturnValue(null);
+    viewFocusCheckMock = vi.fn<(item: ShoppingEntry) => void>();
+    viewSetStorageWarningMock = vi.fn<(visible: boolean) => void>();
+    app = createShoppingApp(makeDeps());
+  });
+
+  afterEach(() => {
+    app.stop();
+    document.body.innerHTML = '';
+  });
+
+  it('start() fills the field from the saved list and renders products with checked ones at the bottom', () => {
+    stored = JSON.stringify([
+      { name: 'огурцы', count: 1, unit: 'кг', check: true },
+      { name: 'хлеб', count: 1, unit: 'шт', check: false },
+      { name: 'молоко', count: 5, unit: 'л', check: false },
+    ]);
+
+    app.start();
+
+    expect(input.value).toBe('огурцы - 1 кг\nхлеб - 1 шт\nмолоко - 5 л');
+    expect(app.items().map((entry) => [entry.id, entry.line, entry.name, entry.check])).toEqual([
+      ['line-1', 1, 'огурцы', true],
+      ['line-2', 2, 'хлеб', false],
+      ['line-3', 3, 'молоко', false],
+    ]);
+    expect(viewRenderMock).toHaveBeenCalledTimes(1);
+    expect(viewRenderMock.mock.calls[0]?.[0].map((entry) => entry.name)).toEqual(['хлеб', 'молоко', 'огурцы']);
+    expect(viewRenderMock.mock.calls[0]?.[0][0]).toBe(app.items()[1]);
+    expect(viewRenderMock.mock.calls[0]?.[1]).toEqual([]);
+    expect(storageSaveMock).not.toHaveBeenCalled();
+    expect(viewSetStorageWarningMock).not.toHaveBeenCalled();
+  });
+
+  it('start() with nothing saved or unreadable storage gives an empty field and list', () => {
+    input.value = 'старый текст';
+    app.start();
+    expect(input.value).toBe('');
+    expect(app.items()).toEqual([]);
+    expect(viewRenderMock).toHaveBeenCalledWith([], []);
+    app.stop();
+
+    stored = '{not json';
+    input.value = 'старый текст';
+    viewRenderMock.mockClear();
+    app.start();
+    expect(input.value).toBe('');
+    expect(app.items()).toEqual([]);
+    expect(viewRenderMock).toHaveBeenCalledWith([], []);
+    expect(storageSaveMock).not.toHaveBeenCalled();
+  });
+
+  it('typing in the field: products are parsed, saved as an array of {name, count, unit, check} and rendered', () => {
+    app.start();
+    storageSaveMock.mockClear();
+    viewRenderMock.mockClear();
+
+    type(LIST_TEXT);
+
+    expect(app.items().map((entry) => entry.name)).toEqual(['огурцы', 'хлеб', 'молоко']);
+    expect(storageSaveMock).toHaveBeenCalledTimes(1);
+    expect(stored).toBe(
+      JSON.stringify([
+        { name: 'огурцы', count: 1, unit: 'кг', check: false },
+        { name: 'хлеб', count: 1, unit: 'шт', check: false },
+        { name: 'молоко', count: 5, unit: 'л', check: false },
+      ]),
+    );
+    expect(viewRenderMock).toHaveBeenCalledTimes(1);
+    expect(viewRenderMock.mock.calls[0]?.[0]).toEqual(app.items());
+    expect(viewRenderMock.mock.calls[0]?.[1]).toEqual([]);
+    expect(viewSetStorageWarningMock).toHaveBeenLastCalledWith(false);
+  });
+
+  it('a problem line is passed to the view with its number and is not saved; other lines are', () => {
+    app.start();
+    viewRenderMock.mockClear();
+
+    type('огурцы - 1 кг\nогурцы 1 кг\nхлеб - 1 шт');
+
+    expect(app.items().map((entry) => [entry.line, entry.name])).toEqual([[1, 'огурцы'], [3, 'хлеб']]);
+    expect(rowsOf(stored)).toEqual([
+      ['огурцы', 1, 'кг', false],
+      ['хлеб', 1, 'шт', false],
+    ]);
+    expect(viewRenderMock.mock.calls[0]?.[1]).toEqual([
+      { line: 2, text: 'огурцы 1 кг', message: expect.stringContaining('название - количество') },
+    ]);
+  });
+
+  it('clearing the field empties the list and saves an empty array', () => {
+    app.start();
+    type(LIST_TEXT);
+
+    type('');
+
+    expect(app.items()).toEqual([]);
+    expect(stored).toBe('[]');
+    expect(viewRenderMock).toHaveBeenLastCalledWith([], []);
+  });
+
+  it('the checkbox: a checked product goes to the bottom, the array keeps the field order, the field text stays', () => {
+    app.start();
+    type(LIST_TEXT);
+    storageSaveMock.mockClear();
+    viewRenderMock.mockClear();
+    viewItemForMock.mockReturnValue(item('огурцы'));
+
+    listEvent('change', 'purchase-check', '', true);
+
+    expect(app.items().map((entry) => [entry.name, entry.check])).toEqual([['огурцы', true], ['хлеб', false], ['молоко', false]]);
+    expect(viewRenderMock).toHaveBeenCalledTimes(1);
+    expect(renderedRows()).toEqual([['хлеб', false], ['молоко', false], ['огурцы', true]]);
+    expect(viewRenderMock.mock.calls[0]?.[0][2]).toBe(app.items()[0]);
+    expect(storageSaveMock).toHaveBeenCalledTimes(1);
+    expect(rowsOf(stored)).toEqual([
+      ['огурцы', 1, 'кг', true],
+      ['хлеб', 1, 'шт', false],
+      ['молоко', 5, 'л', false],
+    ]);
+    expect(input.value).toBe(LIST_TEXT);
+    expect(viewFocusCheckMock).not.toHaveBeenCalled();
+  });
+
+  it('checking a second product puts it below the first checked one; unchecking returns it to its place', () => {
+    app.start();
+    type(LIST_TEXT);
+
+    viewItemForMock.mockReturnValue(item('огурцы'));
+    listEvent('change', 'purchase-check', '', true);
+    expect(renderedRows()).toEqual([['хлеб', false], ['молоко', false], ['огурцы', true]]);
+
+    viewItemForMock.mockReturnValue(item('хлеб'));
+    listEvent('change', 'purchase-check', '', true);
+    expect(renderedRows()).toEqual([['молоко', false], ['огурцы', true], ['хлеб', true]]);
+
+    viewItemForMock.mockReturnValue(item('огурцы'));
+    listEvent('change', 'purchase-check', '', false);
+    expect(renderedRows()).toEqual([['огурцы', false], ['молоко', false], ['хлеб', true]]);
+    expect(app.items().map((entry) => entry.name)).toEqual(['огурцы', 'хлеб', 'молоко']);
+    expect(rowsOf(stored)).toEqual([
+      ['огурцы', 1, 'кг', false],
+      ['хлеб', 1, 'шт', true],
+      ['молоко', 5, 'л', false],
+    ]);
+  });
+
+  it('when the checkbox had focus, focus moves to the checkbox of the moved product', () => {
+    app.start();
+    type(LIST_TEXT);
+    const checkbox = document.createElement('input');
+    checkbox.type = 'checkbox';
+    checkbox.className = 'purchase-check';
+    checkbox.checked = true;
+    list.append(checkbox);
+    checkbox.focus();
+    viewItemForMock.mockImplementation((target) => (target === checkbox ? item('огурцы') : null));
+
+    checkbox.dispatchEvent(new Event('change', { bubbles: true }));
+
+    expect(viewFocusCheckMock).toHaveBeenCalledTimes(1);
+    expect(viewFocusCheckMock).toHaveBeenCalledWith(app.items()[0]);
+  });
+
+  it('a click in the list outside product rows does nothing', () => {
+    app.start();
+    type(LIST_TEXT);
+    storageSaveMock.mockClear();
+    viewRenderMock.mockClear();
+    viewItemForMock.mockReturnValue(null);
+
+    listEvent('change', 'purchase-check', '', true);
+    listEvent('input', 'purchase-count', '3');
+
+    expect(storageSaveMock).not.toHaveBeenCalled();
+    expect(viewRenderMock).not.toHaveBeenCalled();
+  });
+
+  it('the count input: a new amount changes the product, its line in the field and the storage; the list is not redrawn', () => {
+    app.start();
+    type('огурцы - 1 кг\n  \nхлеб - 1 шт\nогурцы 1 кг');
+    storageSaveMock.mockClear();
+    viewRenderMock.mockClear();
+    viewItemForMock.mockReturnValue(item('хлеб'));
+
+    listEvent('input', 'purchase-count', '3');
+
+    expect(app.items().map((entry) => [entry.name, entry.count])).toEqual([['огурцы', 1], ['хлеб', 3]]);
+    expect(input.value).toBe('огурцы - 1 кг\n  \nхлеб - 3 шт\nогурцы 1 кг');
+    expect(storageSaveMock).toHaveBeenCalledTimes(1);
+    expect(rowsOf(stored)).toEqual([
+      ['огурцы', 1, 'кг', false],
+      ['хлеб', 3, 'шт', false],
+    ]);
+    expect(viewRenderMock).not.toHaveBeenCalled();
+  });
+
+  it('the count input can be edited again in the same row: the view still holds the object from the last render', () => {
+    app.start();
+    type('огурцы - 1 кг');
+    viewItemForMock.mockReturnValue(app.items()[0] ?? null);
+
+    listEvent('input', 'purchase-count', '2');
+    listEvent('input', 'purchase-count', '0.5');
+
+    expect(app.items()[0]?.count).toBe(0.5);
+    expect(input.value).toBe('огурцы - 0.5 кг');
+    expect(stored).toBe(JSON.stringify([{ name: 'огурцы', count: 0.5, unit: 'кг', check: false }]));
+  });
+
+  it('an empty or negative count input is ignored until the amount is valid', () => {
+    app.start();
+    type('огурцы - 1 кг');
+    storageSaveMock.mockClear();
+    viewItemForMock.mockReturnValue(app.items()[0] ?? null);
+
+    listEvent('input', 'purchase-count', '');
+    listEvent('input', 'purchase-count', '-2');
+    expect(app.items()[0]?.count).toBe(1);
+    expect(storageSaveMock).not.toHaveBeenCalled();
+
+    listEvent('input', 'purchase-count', '0');
+    expect(app.items()[0]?.count).toBe(0);
+    expect(input.value).toBe('огурцы - 0 кг');
+  });
+
+  it('a count change on a product does not lose its check, and editing the field keeps checks by name', () => {
+    app.start();
+    type(LIST_TEXT);
+    viewItemForMock.mockReturnValue(item('молоко'));
+    listEvent('change', 'purchase-check', '', true);
+    listEvent('input', 'purchase-count', '2');
+    expect(app.items().map((entry) => [entry.name, entry.count, entry.check])).toEqual([
+      ['огурцы', 1, false],
+      ['хлеб', 1, false],
+      ['молоко', 2, true],
+    ]);
+    expect(input.value).toBe('огурцы - 1 кг\nхлеб - 1 шт\nмолоко - 2 л');
+
+    type('хлеб - 1 шт\nмолоко - 2 л\nогурцы свежие - 1 кг');
+
+    expect(app.items().map((entry) => [entry.name, entry.check])).toEqual([['хлеб', false], ['молоко', true], ['огурцы свежие', false]]);
+    expect(rowsOf(stored)).toEqual([
+      ['хлеб', 1, 'шт', false],
+      ['молоко', 2, 'л', true],
+      ['огурцы свежие', 1, 'кг', false],
+    ]);
+  });
+
+  it('refresh(): nothing changes while the storage holds what this app last wrote, problem lines included', () => {
+    stored = JSON.stringify([{ name: 'огурцы', count: 1, unit: 'кг', check: false }]);
+    app.start();
+    type('огурцы - 2 кг\nопечатка');
+    storageSaveMock.mockClear();
+    viewRenderMock.mockClear();
+    const loads = storageLoadMock.mock.calls.length;
+
+    app.refresh();
+
+    expect(storageLoadMock.mock.calls.length).toBe(loads + 1);
+    expect(viewRenderMock).not.toHaveBeenCalled();
+    expect(storageSaveMock).not.toHaveBeenCalled();
+    expect(input.value).toBe('огурцы - 2 кг\nопечатка');
+    expect(app.items().length).toBe(1);
+  });
+
+  it('refresh(): a list changed outside the app is read back into the field and the list', () => {
+    app.start();
+    type(LIST_TEXT);
+    viewRenderMock.mockClear();
+    storageSaveMock.mockClear();
+    stored = JSON.stringify([
+      { name: 'бананы', count: 2, unit: 'кг', check: true },
+      { name: 'яйца', count: 10, unit: '', check: false },
+    ]);
+
+    app.refresh();
+
+    expect(input.value).toBe('бананы - 2 кг\nяйца - 10');
+    expect(app.items().map((entry) => entry.name)).toEqual(['бананы', 'яйца']);
+    expect(renderedRows()).toEqual([['яйца', false], ['бананы', true]]);
+    expect(storageSaveMock).not.toHaveBeenCalled();
+
+    stored = null;
+    app.refresh();
+    expect(input.value).toBe('');
+    expect(app.items()).toEqual([]);
+  });
+
+  it('refresh(): after a failed save the in-memory list is kept — the storage does not have it', () => {
+    app.start();
+    storageSaveMock.mockReturnValue(false);
+    type(LIST_TEXT);
+    viewRenderMock.mockClear();
+
+    app.refresh();
+
+    expect(input.value).toBe(LIST_TEXT);
+    expect(app.items().length).toBe(3);
+    expect(viewRenderMock).not.toHaveBeenCalled();
+    expect(viewSetStorageWarningMock).toHaveBeenLastCalledWith(true);
+  });
+
+  it('refresh() before start() does nothing', () => {
+    stored = JSON.stringify([{ name: 'огурцы', count: 1, unit: 'кг', check: false }]);
+
+    app.refresh();
+
+    expect(storageLoadMock).not.toHaveBeenCalled();
+    expect(viewRenderMock).not.toHaveBeenCalled();
+  });
+
+  it('storage.save returning false → view.setStorageWarning(true); the next success → false', () => {
+    app.start();
+    storageSaveMock.mockReturnValue(false);
+    type('огурцы - 1 кг');
+    expect(viewSetStorageWarningMock).toHaveBeenLastCalledWith(true);
+
+    storageSaveMock.mockImplementation((text) => {
+      stored = text;
+      return true;
+    });
+    type('хлеб - 1 шт');
+    expect(viewSetStorageWarningMock).toHaveBeenLastCalledWith(false);
+  });
+
+  it('stop(): typing, checkbox and count events no longer change anything; start() restores the list again', () => {
+    stored = JSON.stringify([{ name: 'огурцы', count: 1, unit: 'кг', check: false }]);
+    app.start();
+    app.stop();
+    viewRenderMock.mockClear();
+    storageSaveMock.mockClear();
+    viewItemForMock.mockImplementation(() => app.items()[0] ?? null);
+
+    type('хлеб - 1 шт');
+    listEvent('change', 'purchase-check', '', true);
+    listEvent('input', 'purchase-count', '5');
+
+    expect(app.items().map((entry) => [entry.name, entry.check, entry.count])).toEqual([['огурцы', false, 1]]);
+    expect(viewRenderMock).not.toHaveBeenCalled();
+    expect(storageSaveMock).not.toHaveBeenCalled();
+
+    app.start();
+    expect(viewRenderMock).toHaveBeenCalledTimes(1);
+    expect(renderedRows()).toEqual([['огурцы', false]]);
+  });
+
+  it('calling start() twice does not duplicate subscriptions', () => {
+    app.start();
+    app.start();
+    storageSaveMock.mockClear();
+
+    type('огурцы - 1 кг');
+
+    expect(storageSaveMock).toHaveBeenCalledTimes(1);
+  });
+
+  it('with the real view: the checkbox moves the product down, the count field edits the field line', () => {
+    const issues = document.createElement('div');
+    const storageWarning = document.createElement('p');
+    document.body.append(issues, storageWarning);
+    const wired = createShoppingApp(makeDeps({ view: createShoppingView({ list, issues, storageWarning }) }));
+    wired.start();
+    type(LIST_TEXT);
+    expect(list.children.length).toBe(3);
+
+    const checkbox = list.querySelector('.purchase-check');
+    if (!(checkbox instanceof HTMLInputElement)) {
+      throw new Error('строки списка не отрисованы');
+    }
+    checkbox.click();
+
+    expect([...list.querySelectorAll('.purchase-name')].map((node) => node.textContent)).toEqual(['хлеб', 'молоко', 'огурцы']);
+    expect(list.children[2]?.className).toBe('purchase done');
+    expect(list.children[2]?.querySelector('.purchase-check')).toBe(checkbox);
+    expect(checkbox.checked).toBe(true);
+    expect(stored).toBe(
+      JSON.stringify([
+        { name: 'огурцы', count: 1, unit: 'кг', check: true },
+        { name: 'хлеб', count: 1, unit: 'шт', check: false },
+        { name: 'молоко', count: 5, unit: 'л', check: false },
+      ]),
+    );
+    expect(input.value).toBe(LIST_TEXT);
+
+    const milkCount = list.querySelectorAll('.purchase-count')[1];
+    if (!(milkCount instanceof HTMLInputElement)) {
+      throw new Error('поле количества не найдено');
+    }
+    milkCount.value = '3';
+    milkCount.dispatchEvent(new Event('input', { bubbles: true }));
+
+    expect(input.value).toBe('огурцы - 1 кг\nхлеб - 1 шт\nмолоко - 3 л');
+    expect(list.querySelectorAll('.purchase-count')[1]).toBe(milkCount);
+    expect(issues.hidden).toBe(true);
+
+    wired.stop();
+  });
+
+  it('with the real view: a click on the product name marks it like a click on the checkbox; a second click unmarks', () => {
+    const wired = wiredApp();
+
+    rowNode(0, '.purchase-name').click();
+
+    expect(names()).toEqual(['хлеб', 'молоко', 'огурцы']);
+    expect(list.children[2]?.className).toBe('purchase done');
+    expect(checkboxOf(2).checked).toBe(true);
+    expect(stored).toBe(
+      JSON.stringify([
+        { name: 'огурцы', count: 1, unit: 'кг', check: true },
+        { name: 'хлеб', count: 1, unit: 'шт', check: false },
+        { name: 'молоко', count: 5, unit: 'л', check: false },
+      ]),
+    );
+    expect(input.value).toBe(LIST_TEXT);
+
+    rowNode(2, '.purchase-name').click();
+
+    expect(names()).toEqual(['огурцы', 'хлеб', 'молоко']);
+    expect(list.children[0]?.className).toBe('purchase');
+    expect(checkboxOf(0).checked).toBe(false);
+    expect(wired.items().find((entry) => entry.name === 'огурцы')?.check).toBe(false);
+
+    wired.stop();
+  });
+
+  it('with the real view: a click on the label itself — the row fields above and below the checkbox — marks the product', () => {
+    const wired = wiredApp();
+
+    rowNode(1, '.purchase-toggle').click();
+
+    expect(names()).toEqual(['огурцы', 'молоко', 'хлеб']);
+    expect(list.children[2]?.className).toBe('purchase done');
+    expect(checkboxOf(2).checked).toBe(true);
+    expect(wired.items().find((entry) => entry.name === 'хлеб')?.check).toBe(true);
+
+    wired.stop();
+  });
+
+  it('with the real view: the repeated click of a double-click on the name marks the product once', () => {
+    const wired = wiredApp();
+    storageSaveMock.mockClear();
+
+    mouseClick(rowNode(0, '.purchase-name'), 1);
+    expect(names()).toEqual(['хлеб', 'молоко', 'огурцы']);
+    expect(storageSaveMock).toHaveBeenCalledTimes(1);
+
+    // Второй клик двойного щелчка попадает уже на другую строку: «хлеб» остаётся неотмеченным.
+    const repeated = mouseClick(rowNode(0, '.purchase-name'), 2);
+
+    expect(repeated.defaultPrevented).toBe(true);
+    expect(names()).toEqual(['хлеб', 'молоко', 'огурцы']);
+    expect(checkboxOf(0).checked).toBe(false);
+    expect(storageSaveMock).toHaveBeenCalledTimes(1);
+
+    wired.stop();
+  });
+
+  it('with the real view: the repeated click of a double-click on the checkbox itself does not toggle it back', () => {
+    const wired = wiredApp();
+    storageSaveMock.mockClear();
+
+    checkboxOf(0).click();
+    expect(checkboxOf(2).checked).toBe(true);
+
+    const repeated = mouseClick(checkboxOf(2), 2);
+
+    expect(repeated.defaultPrevented).toBe(true);
+    expect(checkboxOf(2).checked).toBe(true);
+    expect(names()).toEqual(['хлеб', 'молоко', 'огурцы']);
+    expect(storageSaveMock).toHaveBeenCalledTimes(1);
+
+    wired.stop();
+  });
+
+  it('with the real view: a click that finishes selecting text inside the list does not mark the product; a selection elsewhere does not block', () => {
+    const wired = wiredApp();
+    storageSaveMock.mockClear();
+    const selection = document.getSelection();
+    if (selection === null) {
+      throw new Error('selection unavailable');
+    }
+    const name = rowNode(0, '.purchase-name');
+    const text = name.firstChild;
+    if (text === null) {
+      throw new Error('у названия нет текста');
+    }
+
+    selection.setBaseAndExtent(text, 0, text, 4);
+    mouseClick(name, 1);
+    expect(names()).toEqual(['огурцы', 'хлеб', 'молоко']);
+    expect(checkboxOf(0).checked).toBe(false);
+    expect(storageSaveMock).not.toHaveBeenCalled();
+
+    const outside = document.createTextNode('текст вне списка');
+    document.body.append(outside);
+    selection.setBaseAndExtent(outside, 0, outside, 5);
+    mouseClick(name, 1);
+    expect(names()).toEqual(['хлеб', 'молоко', 'огурцы']);
+    expect(checkboxOf(2).checked).toBe(true);
+    expect(storageSaveMock).toHaveBeenCalledTimes(1);
+
+    selection.removeAllRanges();
+
+    wired.stop();
+  });
+});

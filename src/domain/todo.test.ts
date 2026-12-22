@@ -1,0 +1,234 @@
+import { describe, expect, it } from 'vitest';
+import type { TodoItem } from './todo';
+import {
+  addTodo,
+  parseTodos,
+  pruneTodos,
+  serializeTodos,
+  sortTodos,
+  toggleTodo,
+  TODO_KEEP_DAYS,
+} from './todo';
+
+const NOW = new Date(2026, 11, 15, 12, 0, 0);
+const DAY_MS = 86_400_000;
+
+function makeItem(overrides: Partial<TodoItem> = {}): TodoItem {
+  return {
+    check: false,
+    title: 'Задача',
+    dateStart: new Date(2026, 11, 10, 9, 0, 0).toISOString(),
+    dateEnd: '',
+    ...overrides,
+  };
+}
+
+function daysAgo(days: number): Date {
+  return new Date(NOW.getTime() - days * DAY_MS);
+}
+
+describe('addTodo', () => {
+  it('puts the new task first with check=false, dateStart=now and empty dateEnd', () => {
+    const older = makeItem({ title: 'Старая', dateStart: daysAgo(1).toISOString() });
+
+    const result = addTodo([older], 'Новая задача', NOW);
+
+    expect(result.length).toBe(2);
+    expect(result[0]).toEqual({
+      check: false,
+      title: 'Новая задача',
+      dateStart: NOW.toISOString(),
+      dateEnd: '',
+    });
+    expect(result[1]).toBe(older);
+  });
+
+  it('trims the title', () => {
+    const result = addTodo([], '   купить молоко  ', NOW);
+    expect(result[0]?.title).toBe('купить молоко');
+  });
+
+  it('blank title returns the same array without adding', () => {
+    const items = [makeItem()];
+    expect(addTodo(items, '', NOW)).toBe(items);
+    expect(addTodo(items, '   ', NOW)).toBe(items);
+    expect(addTodo([], '\t\n', NOW)).toEqual([]);
+  });
+});
+
+describe('sortTodos', () => {
+  it('orders unfinished tasks from newest to oldest', () => {
+    const older = makeItem({ title: 'Старая', dateStart: daysAgo(3).toISOString() });
+    const newer = makeItem({ title: 'Новая', dateStart: daysAgo(1).toISOString() });
+
+    expect(sortTodos([older, newer])).toEqual([newer, older]);
+  });
+
+  it('places finished tasks after unfinished ones, oldest completion first', () => {
+    const unfinished = makeItem({ title: 'Активная' });
+    const finishedOlder = makeItem({ title: 'Ранняя', check: true, dateEnd: daysAgo(2).toISOString() });
+    const finishedNewer = makeItem({ title: 'Поздняя', check: true, dateEnd: daysAgo(1).toISOString() });
+
+    const result = sortTodos([finishedNewer, finishedOlder, unfinished]);
+
+    expect(result.map((item) => item.title)).toEqual(['Активная', 'Ранняя', 'Поздняя']);
+  });
+
+  it('does not mutate the input array and works for an empty list', () => {
+    const older = makeItem({ title: 'Старая', dateStart: daysAgo(3).toISOString() });
+    const newer = makeItem({ title: 'Новая', dateStart: daysAgo(1).toISOString() });
+    const input = [older, newer];
+
+    const result = sortTodos(input);
+
+    expect(input[0]).toBe(older);
+    expect(result).not.toBe(input);
+    expect(sortTodos([])).toEqual([]);
+  });
+});
+
+describe('toggleTodo', () => {
+  it('marking a task done sets check=true, dateEnd=now and moves it to the very bottom', () => {
+    const first = makeItem({ title: 'Первая', dateStart: daysAgo(1).toISOString() });
+    const second = makeItem({ title: 'Вторая', dateStart: daysAgo(2).toISOString() });
+
+    const result = toggleTodo([first, second], first, NOW);
+
+    expect(result).not.toBeNull();
+    expect(result?.item).toEqual({ ...first, check: true, dateEnd: NOW.toISOString() });
+    expect(result?.items.map((item) => item.title)).toEqual(['Вторая', 'Первая']);
+  });
+
+  it('the finished task goes below already finished ones', () => {
+    const finished = makeItem({ title: 'Ранняя', check: true, dateEnd: daysAgo(1).toISOString() });
+    const active = makeItem({ title: 'Активная' });
+
+    const result = toggleTodo([active, finished], active, NOW);
+
+    expect(result?.items.map((item) => item.title)).toEqual(['Ранняя', 'Активная']);
+  });
+
+  it('unchecking clears dateEnd and returns the task to the unfinished ones by dateStart', () => {
+    const finished = makeItem({
+      title: 'Выполненная',
+      dateStart: daysAgo(1).toISOString(),
+      check: true,
+      dateEnd: daysAgo(1).toISOString(),
+    });
+    const olderActive = makeItem({ title: 'Старая активная', dateStart: daysAgo(3).toISOString() });
+
+    const result = toggleTodo([olderActive, finished], finished, NOW);
+
+    expect(result?.item).toEqual({ ...finished, check: false, dateEnd: '' });
+    expect(result?.items.map((item) => item.title)).toEqual(['Выполненная', 'Старая активная']);
+  });
+
+  it('returns null for a task that is not in the list', () => {
+    expect(toggleTodo([], makeItem(), NOW)).toBeNull();
+  });
+
+  it('does not mutate the input array and keeps untouched tasks as the same objects', () => {
+    const first = makeItem({ title: 'Первая' });
+    const second = makeItem({ title: 'Вторая', dateStart: daysAgo(2).toISOString() });
+    const input = [first, second];
+
+    const result = toggleTodo(input, first, NOW);
+
+    expect(input).toEqual([first, second]);
+    expect(input[0]?.check).toBe(false);
+    expect(result?.items[0]).toBe(second);
+    expect(result?.item).not.toBe(first);
+  });
+});
+
+describe('pruneTodos', () => {
+  it('removes tasks finished more than 7 days ago', () => {
+    expect(TODO_KEEP_DAYS).toBe(7);
+    const expired = makeItem({ title: 'Старая', check: true, dateEnd: daysAgo(8).toISOString() });
+    const barelyExpired = makeItem({ title: 'Чуть больше недели', check: true, dateEnd: new Date(NOW.getTime() - 7 * DAY_MS - 1).toISOString() });
+
+    expect(pruneTodos([expired, barelyExpired], NOW)).toEqual([]);
+  });
+
+  it('keeps tasks finished exactly 7 days ago and later', () => {
+    const weekOld = makeItem({ title: 'Ровно неделя', check: true, dateEnd: daysAgo(7).toISOString() });
+    const recent = makeItem({ title: 'Вчера', check: true, dateEnd: daysAgo(1).toISOString() });
+
+    expect(pruneTodos([weekOld, recent], NOW)).toEqual([weekOld, recent]);
+  });
+
+  it('keeps unfinished tasks regardless of their age', () => {
+    const ancient = makeItem({ title: 'Давно создана', dateStart: daysAgo(30).toISOString() });
+
+    expect(pruneTodos([ancient], NOW)).toEqual([ancient]);
+  });
+
+  it('keeps finished tasks whose dateEnd is empty, invalid or in the future', () => {
+    const noDate = makeItem({ title: 'Без даты', check: true, dateEnd: '' });
+    const badDate = makeItem({ title: 'Битая дата', check: true, dateEnd: 'not-a-date' });
+    const future = makeItem({ title: 'Из будущего', check: true, dateEnd: daysAgo(-1).toISOString() });
+
+    expect(pruneTodos([noDate, badDate, future], NOW)).toEqual([noDate, badDate, future]);
+  });
+});
+
+describe('parseTodos', () => {
+  it('parses a valid array into items with the four properties', () => {
+    const text = JSON.stringify([
+      { check: false, title: 'Первая', dateStart: '2026-12-10T06:00:00.000Z', dateEnd: '' },
+      { check: true, title: 'Вторая', dateStart: '2026-12-09T06:00:00.000Z', dateEnd: '2026-12-10T09:00:00.000Z' },
+    ]);
+
+    expect(parseTodos(text)).toEqual([
+      { check: false, title: 'Первая', dateStart: '2026-12-10T06:00:00.000Z', dateEnd: '' },
+      { check: true, title: 'Вторая', dateStart: '2026-12-09T06:00:00.000Z', dateEnd: '2026-12-10T09:00:00.000Z' },
+    ]);
+  });
+
+  it('returns null for invalid JSON and for JSON that is not an array', () => {
+    expect(parseTodos('')).toBeNull();
+    expect(parseTodos('{oops')).toBeNull();
+    expect(parseTodos('{"check":false}')).toBeNull();
+    expect(parseTodos('"text"')).toBeNull();
+    expect(parseTodos('null')).toBeNull();
+  });
+
+  it('drops entries with missing or wrongly typed properties and extra properties', () => {
+    const text = JSON.stringify([
+      { check: false, title: 'Хорошая', dateStart: '2026-12-10T06:00:00.000Z', dateEnd: '', extra: 1 },
+      { check: 'no', title: 'Строка вместо boolean', dateStart: '2026-12-10T06:00:00.000Z', dateEnd: '' },
+      { check: false, title: 42, dateStart: '2026-12-10T06:00:00.000Z', dateEnd: '' },
+      { check: false, title: 'Без dateEnd', dateStart: '2026-12-10T06:00:00.000Z' },
+      { check: false, title: '   ', dateStart: '2026-12-10T06:00:00.000Z', dateEnd: '' },
+      'строка',
+      null,
+      7,
+    ]);
+
+    expect(parseTodos(text)).toEqual([
+      { check: false, title: 'Хорошая', dateStart: '2026-12-10T06:00:00.000Z', dateEnd: '' },
+    ]);
+  });
+
+  it('an empty array parses into an empty list', () => {
+    expect(parseTodos('[]')).toEqual([]);
+  });
+});
+
+describe('serializeTodos', () => {
+  it('writes only the four properties of each task', () => {
+    const item = makeItem({ title: 'С«кавычками» и \\ слэшем' });
+    expect(serializeTodos([item])).toBe(
+      JSON.stringify([{ check: false, title: 'С«кавычками» и \\ слэшем', dateStart: item.dateStart, dateEnd: '' }]),
+    );
+    expect(serializeTodos([])).toBe('[]');
+  });
+
+  it('round-trips through parseTodos', () => {
+    const items = [
+      makeItem({ title: 'Активная' }),
+      makeItem({ title: 'Выполненная', check: true, dateEnd: daysAgo(2).toISOString() }),
+    ];
+    expect(parseTodos(serializeTodos(items))).toEqual(items);
+  });
+});
