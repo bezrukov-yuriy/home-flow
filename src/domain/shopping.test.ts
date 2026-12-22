@@ -16,6 +16,7 @@ import {
   SHOPPING_FORMAT_MESSAGE,
   SHOPPING_NAME_MESSAGE,
   sortShopping,
+  uncheckedShoppingText,
   updateShoppingItem,
 } from './shopping';
 
@@ -142,6 +143,37 @@ describe('formatCount and shoppingText', () => {
     expect(shoppingText(entries)).toBe(
       'огурцы - 1 кг\nпомидоры маленькие - 1 шт\nпомидоры большие - 1 кг\nхлеб - 1 шт\nмолоко - 5 л\nмакароны паутинка - 1 упаковка\nбананы - 1 кг\nяйца - 1 упаковка',
     );
+  });
+});
+
+describe('uncheckedShoppingText', () => {
+  it('writes only the unchecked products, one line «name - count unit» each, without the checked ones', () => {
+    const items = [
+      makeItem({ name: 'огурцы', count: 1, unit: 'кг' }),
+      makeItem({ name: 'хлеб', count: 2, unit: 'шт', check: true }),
+      makeItem({ name: 'яйца', count: 10, unit: '' }),
+    ];
+    const copy = [...items];
+
+    // «Хлеб» отмечен и не попадает в текст; порядок показа: овощи, животное, «Прочее».
+    expect(uncheckedShoppingText(items)).toBe('огурцы - 1 кг\nяйца - 10');
+    // Исходный массив и его объекты не меняются.
+    expect(items).toEqual(copy);
+  });
+
+  it('follows the display order: by groups, alphabetically inside a group, whatever the field order', () => {
+    const items = parseShopping('сахар - 1 кг\nмолоко - 5л\nбананы - 1 кг\nлук - 1 кг\nогурцы - 1 кг').entries;
+
+    // Овощи по алфавиту («лук» раньше «огурцов»), затем фрукты, животное и «Прочее».
+    expect(uncheckedShoppingText(items)).toBe(
+      'лук - 1 кг\nогурцы - 1 кг\nбананы - 1 кг\nмолоко - 5 л\nсахар - 1 кг',
+    );
+  });
+
+  it('a fractional count is written with a dot; an empty list and a list with everything checked give an empty text', () => {
+    expect(uncheckedShoppingText([makeItem({ name: 'сахар', count: 0.5 })])).toBe('сахар - 0.5 кг');
+    expect(uncheckedShoppingText([])).toBe('');
+    expect(uncheckedShoppingText([makeItem({ check: true }), makeItem({ name: 'Хлеб', check: true })])).toBe('');
   });
 });
 

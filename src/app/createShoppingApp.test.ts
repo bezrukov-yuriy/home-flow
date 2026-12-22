@@ -4,7 +4,8 @@ import type { ShoppingApp, ShoppingAppDependencies } from './createShoppingApp';
 import { createShoppingApp } from './createShoppingApp';
 import type { ShoppingEntry, ShoppingIssue } from '../domain/shopping';
 import { parseStoredShopping } from '../domain/shopping';
-import type { ShoppingView } from '../ui/shoppingView';
+import type { ServiceFailure, ServiceSuccess } from '../domain/types';
+import type { ShoppingNotice, ShoppingView } from '../ui/shoppingView';
 import { createShoppingView } from '../ui/shoppingView';
 
 const LIST_TEXT = 'огурцы - 1 кг\nхлеб - 1 шт\nмолоко - 5л';
@@ -29,6 +30,9 @@ describe('createShoppingApp', () => {
   let viewItemForMock: Mock<(target: EventTarget | null) => ShoppingEntry | null>;
   let viewFocusCheckMock: Mock<(item: ShoppingEntry) => void>;
   let viewSetStorageWarningMock: Mock<(visible: boolean) => void>;
+  let clipboardWriteMock: Mock<(text: string) => Promise<ServiceSuccess | ServiceFailure>>;
+  let viewSetCopyNoticeMock: Mock<(notice: ShoppingNotice | null) => void>;
+  let copyButton: HTMLButtonElement;
   let input: HTMLTextAreaElement;
   let list: HTMLElement;
   let selectAllButton: HTMLButtonElement;
@@ -40,9 +44,19 @@ describe('createShoppingApp', () => {
       itemFor: viewItemForMock,
       focusCheck: viewFocusCheckMock,
       setStorageWarning: viewSetStorageWarningMock,
+      setCopyNotice: viewSetCopyNoticeMock,
     };
     const storage = { load: storageLoadMock, save: storageSaveMock };
-    return { input, list, selectAllButton, storage, view, ...overrides };
+    return {
+      input,
+      list,
+      selectAllButton,
+      copyButton,
+      storage,
+      clipboard: { writeText: clipboardWriteMock },
+      view,
+      ...overrides,
+    };
   }
 
   /** Печатает текст в поле — как ввод пользователя. */
@@ -78,6 +92,18 @@ describe('createShoppingApp', () => {
     selectAllButton.click();
   }
 
+  /** Клик по кнопке «Скопировать некупленное». */
+  function clickCopy(): void {
+    copyButton.click();
+  }
+
+  /** Даёт обещаниям завершиться — дождаться ответа буфера обмена. */
+  function settle(): Promise<void> {
+    return new Promise((resolve) => {
+      globalThis.setTimeout(resolve, 0);
+    });
+  }
+
   /** Последний массив, переданный в render, в виде [name, check]. */
   function renderedRows(): (string | boolean)[][] | undefined {
     const last = viewRenderMock.mock.calls[viewRenderMock.mock.calls.length - 1];
@@ -94,16 +120,20 @@ describe('createShoppingApp', () => {
   }
 
   /** Приложение с настоящим представлением и введённым списком — для кликов по строкам и кнопке. */
-  function wiredApp(text = LIST_TEXT): ShoppingApp {
+  function wiredApp(text = LIST_TEXT): { app: ShoppingApp; copyNotice: HTMLElement } {
     const issues = document.createElement('div');
     const storageWarning = document.createElement('p');
-    document.body.append(issues, storageWarning);
+    const copyNotice = document.createElement('p');
+    copyNotice.className = 'notice shopping-copy-notice';
+    copyNotice.setAttribute('role', 'status');
+    copyNotice.hidden = true;
+    document.body.append(issues, storageWarning, copyNotice);
     const wired = createShoppingApp(
-      makeDeps({ view: createShoppingView({ list, selectAllButton, issues, storageWarning }) }),
+      makeDeps({ view: createShoppingView({ list, selectAllButton, copyButton, copyNotice, issues, storageWarning }) }),
     );
     wired.start();
     type(text);
-    return wired;
+    return { app: wired, copyNotice };
   }
 
   /** Строки продуктов в порядке документа — по группам и подгруппам. */
@@ -147,7 +177,9 @@ describe('createShoppingApp', () => {
     list = document.createElement('ul');
     selectAllButton = document.createElement('button');
     selectAllButton.type = 'button';
-    document.body.append(input, list, selectAllButton);
+    copyButton = document.createElement('button');
+    copyButton.type = 'button';
+    document.body.append(input, list, selectAllButton, copyButton);
     // Хранилище как настоящее: load возвращает то, что последним записал save.
     stored = null;
     storageLoadMock = vi.fn<() => string | null>().mockImplementation(() => stored);
@@ -161,6 +193,8 @@ describe('createShoppingApp', () => {
     viewItemForMock = vi.fn<(target: EventTarget | null) => ShoppingEntry | null>().mockReturnValue(null);
     viewFocusCheckMock = vi.fn<(item: ShoppingEntry) => void>();
     viewSetStorageWarningMock = vi.fn<(visible: boolean) => void>();
+    clipboardWriteMock = vi.fn<(text: string) => Promise<ServiceSuccess | ServiceFailure>>().mockResolvedValue({ ok: true });
+    viewSetCopyNoticeMock = vi.fn<(notice: ShoppingNotice | null) => void>();
     app = createShoppingApp(makeDeps());
   });
 
@@ -479,6 +513,10 @@ describe('createShoppingApp', () => {
     clickSelectAll();
     expect(storageSaveMock).not.toHaveBeenCalled();
 
+    clickCopy();
+    expect(clipboardWriteMock).not.toHaveBeenCalled();
+    expect(viewSetCopyNoticeMock).not.toHaveBeenCalled();
+
     app.start();
     viewRenderMock.mockClear();
     clickSelectAll();
@@ -486,6 +524,105 @@ describe('createShoppingApp', () => {
     expect(app.items()).toEqual([]);
     expect(storageSaveMock).not.toHaveBeenCalled();
     expect(viewRenderMock).not.toHaveBeenCalled();
+  });
+
+  it('«Скопировать некупленное»: a click writes the unchecked products as text in display order — one line «name - count unit» each; nothing is saved or redrawn', async () => {
+    app.start();
+    type('огурцы - 1 кг\nхлеб - 1 шт\nмолоко - 5л\nбананы - 1 кг');
+    viewItemForMock.mockReturnValue(item('хлеб'));
+    listEvent('change', 'purchase-check', '', true);
+
+    storageSaveMock.mockClear();
+    viewRenderMock.mockClear();
+    clickCopy();
+
+    // Порядок показа: овощи, фрукты, животное; отмеченный хлеб не входит.
+    expect(clipboardWriteMock).toHaveBeenCalledTimes(1);
+    expect(clipboardWriteMock).toHaveBeenCalledWith('огурцы - 1 кг\nбананы - 1 кг\nмолоко - 5 л');
+
+    await settle();
+
+    expect(viewSetCopyNoticeMock).toHaveBeenCalledWith({
+      kind: 'info',
+      text: 'Некупленные продукты скопированы в буфер обмена',
+    });
+    expect(storageSaveMock).not.toHaveBeenCalled();
+    expect(viewRenderMock).not.toHaveBeenCalled();
+    expect(input.value).toBe('огурцы - 1 кг\nхлеб - 1 шт\nмолоко - 5л\nбананы - 1 кг');
+    expect(app.items().map((entry) => [entry.name, entry.check])).toEqual([
+      ['огурцы', false],
+      ['хлеб', true],
+      ['молоко', false],
+      ['бананы', false],
+    ]);
+  });
+
+  it('the copied count is the current one: an amount edited in the row without redrawing goes to the clipboard', async () => {
+    app.start();
+    type('огурцы - 1 кг\nхлеб - 1 шт');
+    viewItemForMock.mockReturnValue(item('огурцы'));
+    listEvent('input', 'purchase-count', '3');
+
+    clickCopy();
+
+    expect(clipboardWriteMock).toHaveBeenCalledTimes(1);
+    expect(clipboardWriteMock).toHaveBeenCalledWith('огурцы - 3 кг\nхлеб - 1 шт');
+  });
+
+  it('nothing to copy: an empty list or everything checked → the clipboard is not asked and no message is shown', async () => {
+    app.start();
+    storageSaveMock.mockClear();
+    viewRenderMock.mockClear();
+    clipboardWriteMock.mockClear();
+
+    clickCopy();
+
+    expect(clipboardWriteMock).not.toHaveBeenCalled();
+    expect(viewSetCopyNoticeMock).not.toHaveBeenCalled();
+
+    type(GROUP_TEXT);
+    clickSelectAll();
+    clipboardWriteMock.mockClear();
+
+    clickCopy();
+
+    expect(clipboardWriteMock).not.toHaveBeenCalled();
+    expect(viewSetCopyNoticeMock).not.toHaveBeenCalled();
+  });
+
+  it('the browser refuses → a warning message, the list is unchanged', async () => {
+    clipboardWriteMock.mockResolvedValueOnce({ ok: false, error: { code: 'NotAllowedError', message: 'denied', network: false } });
+    app.start();
+    type(LIST_TEXT);
+
+    clickCopy();
+    await settle();
+
+    expect(viewSetCopyNoticeMock).toHaveBeenLastCalledWith({
+      kind: 'warning',
+      text: 'Список не скопирован: нет доступа к буферу обмена',
+    });
+    expect(app.items().map((entry) => entry.check)).toEqual([false, false, false]);
+  });
+
+  it('stop() while the clipboard is still writing → the answer is not shown', async () => {
+    // Ответ буфера обмена отложен: его дают тогда, когда приложение уже остановлено.
+    const answer: { resolve: (result: ServiceSuccess | ServiceFailure) => void } = { resolve: () => undefined };
+    clipboardWriteMock.mockReturnValueOnce(
+      new Promise((resolve) => {
+        answer.resolve = resolve;
+      }),
+    );
+    app.start();
+    type(LIST_TEXT);
+
+    clickCopy();
+    expect(clipboardWriteMock).toHaveBeenCalledTimes(1);
+    app.stop();
+    answer.resolve({ ok: true });
+    await settle();
+
+    expect(viewSetCopyNoticeMock).not.toHaveBeenCalled();
   });
 
   it('refresh(): nothing changes while the storage holds what this app last wrote, problem lines included', () => {
@@ -572,16 +709,19 @@ describe('createShoppingApp', () => {
     app.stop();
     viewRenderMock.mockClear();
     storageSaveMock.mockClear();
+    clipboardWriteMock.mockClear();
     viewItemForMock.mockImplementation(() => app.items()[0] ?? null);
 
     type('хлеб - 1 шт');
     listEvent('change', 'purchase-check', '', true);
     listEvent('input', 'purchase-count', '5');
     clickSelectAll();
+    clickCopy();
 
     expect(app.items().map((entry) => [entry.name, entry.check, entry.count])).toEqual([['огурцы', false, 1]]);
     expect(viewRenderMock).not.toHaveBeenCalled();
     expect(storageSaveMock).not.toHaveBeenCalled();
+    expect(clipboardWriteMock).not.toHaveBeenCalled();
 
     app.start();
     expect(viewRenderMock).toHaveBeenCalledTimes(1);
@@ -599,6 +739,13 @@ describe('createShoppingApp', () => {
     storageSaveMock.mockClear();
     clickSelectAll();
     expect(storageSaveMock).toHaveBeenCalledTimes(1);
+
+    // «Выделить все» уже отметил продукт — снимаем отметку, чтобы было что копировать.
+    clickSelectAll();
+    clipboardWriteMock.mockClear();
+    clickCopy();
+    expect(clipboardWriteMock).toHaveBeenCalledTimes(1);
+    expect(clipboardWriteMock).toHaveBeenCalledWith('огурцы - 1 кг');
   });
 
   it('with the real view: the list is grouped and sorted, the checkbox moves the product to the end of its group, the count field edits the field line', () => {
@@ -633,7 +780,7 @@ describe('createShoppingApp', () => {
     expect(input.value).toBe('огурцы - 1 кг\nпомидоры - 1 шт\nлук - 1 кг\nмолоко - 3 л');
     expect(rows()[3]?.querySelector('.purchase-count')).toBe(milkCount);
 
-    wired.stop();
+    wired.app.stop();
   });
 
   it('with the real view: a click on the product name marks it like a click on the checkbox; a second click unmarks', () => {
@@ -658,9 +805,9 @@ describe('createShoppingApp', () => {
     expect(names()).toEqual(['лук', 'огурцы', 'помидоры']);
     expect(rows()[0]?.className).toBe('purchase');
     expect(checkboxOf(0).checked).toBe(false);
-    expect(wired.items().find((entry) => entry.name === 'лук')?.check).toBe(false);
+    expect(wired.app.items().find((entry) => entry.name === 'лук')?.check).toBe(false);
 
-    wired.stop();
+    wired.app.stop();
   });
 
   it('with the real view: a click on the label itself — the row fields above and below the checkbox — marks the product', () => {
@@ -671,9 +818,9 @@ describe('createShoppingApp', () => {
     expect(names()).toEqual(['лук', 'помидоры', 'огурцы']);
     expect(rows()[2]?.className).toBe('purchase done');
     expect(checkboxOf(2).checked).toBe(true);
-    expect(wired.items().find((entry) => entry.name === 'огурцы')?.check).toBe(true);
+    expect(wired.app.items().find((entry) => entry.name === 'огурцы')?.check).toBe(true);
 
-    wired.stop();
+    wired.app.stop();
   });
 
   it('with the real view: the repeated click of a double-click on the name marks the product once', () => {
@@ -692,7 +839,7 @@ describe('createShoppingApp', () => {
     expect(checkboxOf(0).checked).toBe(false);
     expect(storageSaveMock).toHaveBeenCalledTimes(1);
 
-    wired.stop();
+    wired.app.stop();
   });
 
   it('with the real view: the repeated click of a double-click on the checkbox itself does not toggle it back', () => {
@@ -709,7 +856,7 @@ describe('createShoppingApp', () => {
     expect(names()).toEqual(['огурцы', 'помидоры', 'лук']);
     expect(storageSaveMock).toHaveBeenCalledTimes(1);
 
-    wired.stop();
+    wired.app.stop();
   });
 
   it('with the real view: a click that finishes selecting text inside the list does not mark the product; a selection elsewhere does not block', () => {
@@ -741,7 +888,7 @@ describe('createShoppingApp', () => {
 
     selection.removeAllRanges();
 
-    wired.stop();
+    wired.app.stop();
   });
 
   it('with the real view: «Выделить все» is disabled for an empty list and enabled once there are products', () => {
@@ -754,7 +901,7 @@ describe('createShoppingApp', () => {
     expect(selectAllButton.disabled).toBe(false);
     expect(selectAllButton.textContent).toBe('Выделить все');
 
-    wired.stop();
+    wired.app.stop();
   });
 
   it('with the real view: the button marks all the rows, reads «Снять выделение», and the second click unmarks them', () => {
@@ -790,7 +937,7 @@ describe('createShoppingApp', () => {
       ['лук', 1, 'кг', false],
     ]);
 
-    wired.stop();
+    wired.app.stop();
   });
 
   it('with the real view: unchecking one row by hand turns the button back into «Выделить все»; «Выделить все» keeps a collapsed group collapsed', () => {
@@ -823,6 +970,31 @@ describe('createShoppingApp', () => {
     expect(list.querySelector('.purchase-section-list')).toBe(nested);
     expect(nested.hidden).toBe(true);
 
-    wired.stop();
+    wired.app.stop();
+  });
+
+  it('with the real view: the copy button is disabled for an empty list, enabled with unchecked products, disabled after «Выделить все», enabled again after unchecking a row; the message appears in the notice block', async () => {
+    const wired = wiredApp('');
+    expect(copyButton.disabled).toBe(true);
+
+    type(GROUP_TEXT);
+    expect(copyButton.disabled).toBe(false);
+
+    clickSelectAll();
+    expect(copyButton.disabled).toBe(true);
+
+    checkboxOf(0).click();
+    expect(copyButton.disabled).toBe(false);
+
+    clickCopy();
+    await settle();
+
+    // Отметка снята только с «лука» — он и уходит в буфер обмена.
+    expect(wired.copyNotice.hidden).toBe(false);
+    expect(wired.copyNotice.className).toBe('notice notice-info shopping-copy-notice');
+    expect(wired.copyNotice.textContent).toBe('Некупленные продукты скопированы в буфер обмена');
+    expect(clipboardWriteMock).toHaveBeenLastCalledWith('лук - 1 кг');
+
+    wired.app.stop();
   });
 });

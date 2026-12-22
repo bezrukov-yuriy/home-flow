@@ -8,11 +8,21 @@ import {
   setAllShoppingChecks,
   shoppingText,
   sortShopping,
+  uncheckedShoppingText,
   updateShoppingItem,
 } from '../domain/shopping';
+import type { ClipboardWriter } from '../services/clipboard';
 import type { ShoppingStorage } from '../services/storage';
 import type { ShoppingView } from '../ui/shoppingView';
 import { isToggleClick } from './toggleClick';
+
+/** Сообщения о копировании списка покупок в буфер обмена. */
+export const COPY_MESSAGES = {
+  /** Некупленные продукты записаны в буфер обмена. */
+  copied: 'Некупленные продукты скопированы в буфер обмена',
+  /** Браузер не дал записать в буфер обмена или страница открыта без защиты — не по HTTPS. */
+  failed: 'Список не скопирован: нет доступа к буферу обмена',
+} as const;
 
 /** Зависимости для создания приложения списка покупок. */
 export interface ShoppingAppDependencies {
@@ -28,7 +38,13 @@ export interface ShoppingAppDependencies {
    * снимает отметку со всех.
    */
   readonly selectAllButton: HTMLButtonElement;
+  /**
+   * Кнопка «Скопировать некупленное»: клик записывает в буфер обмена текст неотмеченных продуктов.
+   */
+  readonly copyButton: HTMLButtonElement;
   readonly storage: ShoppingStorage;
+  /** Буфер обмена: в него записывается список некупленных продуктов. */
+  readonly clipboard: ClipboardWriter;
   readonly view: ShoppingView;
 }
 
@@ -57,6 +73,7 @@ export function createShoppingApp(deps: ShoppingAppDependencies): ShoppingApp {
   let inputListener: (() => void) | null = null;
   let listListener: ((event: Event) => void) | null = null;
   let selectAllListener: (() => void) | null = null;
+  let copyListener: (() => void) | null = null;
 
   function persist(): void {
     const text = serializeShopping(items);
@@ -151,6 +168,27 @@ export function createShoppingApp(deps: ShoppingAppDependencies): ShoppingApp {
     render();
   }
 
+  /**
+   * «Скопировать некупленное»: текст неотмеченных продуктов — в буфер обмена, по строке
+   * «название - количество единицы», в порядке показа. Список, поле и хранилище не меняются.
+   * Если копировать нечего (в том числе список пуст), ничего не происходит. Результат записи —
+   * сообщение представлению; ответ, пришедший после остановки приложения, не показывается.
+   */
+  function copyUnchecked(): void {
+    const text = uncheckedShoppingText(items);
+    if (text === '') {
+      return;
+    }
+    void deps.clipboard.writeText(text).then((result) => {
+      if (!started) {
+        return;
+      }
+      deps.view.setCopyNotice(
+        result.ok ? { kind: 'info', text: COPY_MESSAGES.copied } : { kind: 'warning', text: COPY_MESSAGES.failed },
+      );
+    });
+  }
+
   function onListEvent(event: Event): void {
     const target = event.target;
     if (!(target instanceof Element)) {
@@ -213,6 +251,12 @@ export function createShoppingApp(deps: ShoppingAppDependencies): ShoppingApp {
       };
       deps.selectAllButton.addEventListener('click', selectAllListener);
 
+      // Некупленные продукты — текстом в буфер обмена; результат показывается сообщением.
+      copyListener = () => {
+        copyUnchecked();
+      };
+      deps.copyButton.addEventListener('click', copyListener);
+
       render();
     },
     stop() {
@@ -229,6 +273,11 @@ export function createShoppingApp(deps: ShoppingAppDependencies): ShoppingApp {
       if (selectAllListener !== null) {
         deps.selectAllButton.removeEventListener('click', selectAllListener);
         selectAllListener = null;
+      }
+
+      if (copyListener !== null) {
+        deps.copyButton.removeEventListener('click', copyListener);
+        copyListener = null;
       }
 
       if (listListener !== null) {

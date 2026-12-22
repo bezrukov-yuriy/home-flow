@@ -195,6 +195,16 @@ export function sortShopping<T extends ShoppingItem>(items: readonly T[]): reado
     .map((entry) => entry.item);
 }
 
+/**
+ * Текст неотмеченных продуктов для буфера обмена — по строке «название - количество единицы»,
+ * как в поле списка. Порядок — показа (sortShopping): по группам, внутри группы по алфавиту,
+ * то есть строка в тексте стоит там же, где продукт на экране. Отмеченные «куплено» продукты
+ * не входят; если неотмеченных нет, — пустая строка. Исходный массив не меняется.
+ */
+export function uncheckedShoppingText(items: readonly ShoppingItem[]): string {
+  return shoppingText(sortShopping(items).filter((item) => !item.check));
+}
+
 /** Сколько знаков в начале названия определяют подгруппу продуктов. */
 export const SHOPPING_GROUP_LENGTH = 3;
 

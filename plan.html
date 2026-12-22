@@ -262,8 +262,19 @@
 
       <section id="panel-shopping" role="tabpanel" aria-labelledby="tab-shopping" hidden>
         <div class="shopping-toolbar">
-          <button id="shopping-select-all" class="shopping-select-all" type="button" disabled>Выделить все</button>
+          <button
+            id="shopping-copy"
+            class="shopping-tool"
+            type="button"
+            title="Скопировать в буфер обмена продукты без отметки «куплено»"
+            disabled
+          >
+            Скопировать некупленное
+          </button>
+          <button id="shopping-select-all" class="shopping-tool" type="button" disabled>Выделить все</button>
         </div>
+
+        <p id="shopping-copy-notice" class="notice shopping-copy-notice" role="status" hidden></p>
 
         <ul id="shopping-list" class="purchases" aria-label="Покупки"></ul>
 

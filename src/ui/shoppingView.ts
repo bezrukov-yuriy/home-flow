@@ -11,11 +11,24 @@ const UNSELECT_ALL_LABEL = 'Снять выделение';
 const COLLAPSED_MARK = '▸';
 const EXPANDED_MARK = '▾';
 
+/** Вид сообщения о копировании списка: info — список записан в буфер обмена, warning — не записан. */
+export type ShoppingNoticeKind = 'info' | 'warning';
+
+/** Сообщение о результате копирования списка покупок. */
+export interface ShoppingNotice {
+  readonly kind: ShoppingNoticeKind;
+  readonly text: string;
+}
+
 /** Элементы DOM для представления списка покупок. */
 export interface ShoppingViewElements {
   list: HTMLElement;
   /** Кнопка «Выделить все» / «Снять выделение»: доступна, только когда список не пуст. */
   selectAllButton: HTMLButtonElement;
+  /** Кнопка «Скопировать некупленное»: доступна, только когда есть неотмеченные продукты. */
+  copyButton: HTMLButtonElement;
+  /** Блок сообщения о копировании; в разметке имеет role="status". */
+  copyNotice: HTMLElement;
   /** Блок проблемных строк; в разметке имеет role="status". */
   issues: HTMLElement;
   storageWarning: HTMLElement;
@@ -29,7 +42,8 @@ export interface ShoppingView {
    * в порядке групп, внутри группы — в порядке массива; продукты с общим началом названия
    * показываются подгруппой на месте первого из них. Свёрнутые группы остаются свёрнутыми.
    * Кнопка «Выделить все» доступна, только когда список не пуст; когда отмечены все продукты,
-   * она называется «Снять выделение».
+   * она называется «Снять выделение». Кнопка «Скопировать некупленное» доступна, только когда
+   * есть неотмеченные продукты — в том числе в свёрнутых группах.
    */
   render(items: readonly ShoppingEntry[], issues: readonly ShoppingIssue[]): void;
   /**
@@ -43,6 +57,8 @@ export interface ShoppingView {
   focusCheck(item: ShoppingEntry): void;
   /** Показывает или прячет предупреждение, что покупки не сохраняются. */
   setStorageWarning(visible: boolean): void;
+  /** Показывает сообщение о копировании списка — успех или неудачу; null прячет блок. */
+  setCopyNotice(notice: ShoppingNotice | null): void;
 }
 
 /** Элементы одной строки списка. */
@@ -69,7 +85,7 @@ interface SectionNodes {
 
 /** Создаёт представление списка покупок из элементов DOM. */
 export function createShoppingView(elements: ShoppingViewElements): ShoppingView {
-  const { list, issues, storageWarning, selectAllButton } = elements;
+  const { list, issues, storageWarning, selectAllButton, copyButton, copyNotice } = elements;
   const doc = list.ownerDocument;
   const seen = new Map<string, ItemNodes>();
   const sectionsSeen = new Map<ShoppingCategoryId, SectionNodes>();
@@ -193,6 +209,11 @@ export function createShoppingView(elements: ShoppingViewElements): ShoppingView
       items.length > 0 && items.every((item) => item.check) ? UNSELECT_ALL_LABEL : SELECT_ALL_LABEL;
   }
 
+  /** Кнопка «Скопировать некупленное»: недоступна, когда неотмеченных продуктов нет — список пуст или всё куплено. */
+  function applyCopyButton(items: readonly ShoppingEntry[]): void {
+    copyButton.disabled = !items.some((item) => !item.check);
+  }
+
   function apply(nodes: ItemNodes, item: ShoppingEntry): void {
     nodes.li.classList.toggle('done', item.check);
     nodes.checkbox.checked = item.check;
@@ -273,6 +294,7 @@ export function createShoppingView(elements: ShoppingViewElements): ShoppingView
     rendered = shownItems;
     ordered = shownRows;
     applySelectAll(items);
+    applyCopyButton(items);
 
     renderIssueList(issues, issuesList);
   }
@@ -295,6 +317,16 @@ export function createShoppingView(elements: ShoppingViewElements): ShoppingView
     },
     setStorageWarning(visible) {
       storageWarning.hidden = !visible;
+    },
+    setCopyNotice(notice) {
+      if (notice === null) {
+        copyNotice.hidden = true;
+        copyNotice.textContent = '';
+        return;
+      }
+      copyNotice.textContent = notice.text;
+      copyNotice.className = `notice notice-${notice.kind} shopping-copy-notice`;
+      copyNotice.hidden = false;
     },
   };
 }

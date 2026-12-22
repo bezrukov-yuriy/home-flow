@@ -7,6 +7,7 @@ import { createTabsApp } from './app/createTabsApp';
 import { createTabsSettingsApp } from './app/createTabsSettingsApp';
 import { createDailyTodoApp, createTodoApp } from './app/createTodoApp';
 import { createSupabaseAuthService } from './services/authService';
+import { createSystemClipboard } from './services/clipboard';
 import { systemClock } from './services/clock';
 import { createSystemConfirm } from './services/confirm';
 import { createBrowserConfigFile } from './services/configFile';
@@ -134,10 +135,14 @@ const shoppingApp = createShoppingApp({
   input: getRequiredElement('shopping-input', HTMLTextAreaElement),
   list: getRequiredElement('shopping-list', HTMLElement),
   selectAllButton: getRequiredElement('shopping-select-all', HTMLButtonElement),
+  copyButton: getRequiredElement('shopping-copy', HTMLButtonElement),
   storage: createShoppingStorage(SHOPPING_STORAGE_KEY, getStorage),
+  clipboard: createSystemClipboard(),
   view: createShoppingView({
     list: getRequiredElement('shopping-list', HTMLElement),
     selectAllButton: getRequiredElement('shopping-select-all', HTMLButtonElement),
+    copyButton: getRequiredElement('shopping-copy', HTMLButtonElement),
+    copyNotice: getRequiredElement('shopping-copy-notice', HTMLElement),
     issues: getRequiredElement('shopping-issues', HTMLElement),
     storageWarning: getRequiredElement('shopping-storage-warning', HTMLElement),
   }),

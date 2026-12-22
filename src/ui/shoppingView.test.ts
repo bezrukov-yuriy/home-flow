@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import type { ShoppingViewElements } from './shoppingView';
 import { createShoppingView } from './shoppingView';
-import { parseShopping, sortShopping, updateShoppingItem } from '../domain/shopping';
+import { parseShopping, setAllShoppingChecks, sortShopping, updateShoppingItem } from '../domain/shopping';
 import type { ShoppingEntry } from '../domain/shopping';
 
 /** Продукты из текста — с номерами строк, как их возвращает parseShopping. */
@@ -15,13 +15,21 @@ function makeElements(): ShoppingViewElements {
   const selectAllButton = document.createElement('button');
   selectAllButton.type = 'button';
   selectAllButton.disabled = true;
+  const copyButton = document.createElement('button');
+  copyButton.type = 'button';
+  copyButton.disabled = true;
+  copyButton.textContent = 'Скопировать некупленное';
+  const copyNotice = document.createElement('p');
+  copyNotice.className = 'notice shopping-copy-notice';
+  copyNotice.setAttribute('role', 'status');
+  copyNotice.hidden = true;
   const issues = document.createElement('div');
   issues.id = 'shopping-issues';
   issues.hidden = true;
   const storageWarning = document.createElement('p');
   storageWarning.hidden = true;
-  document.body.append(list, selectAllButton, issues, storageWarning);
-  return { list, selectAllButton, issues, storageWarning };
+  document.body.append(list, selectAllButton, copyButton, copyNotice, issues, storageWarning);
+  return { list, selectAllButton, copyButton, copyNotice, issues, storageWarning };
 }
 
 /** Строки продуктов в порядке документа — по группам и подгруппам. */
@@ -571,5 +579,78 @@ describe('createShoppingView: группы по категориям', () => {
     view.render(sortShopping(allMarked?.items ?? []), []);
     expect(elements.selectAllButton.disabled).toBe(false);
     expect(elements.selectAllButton.textContent).toBe('Снять выделение');
+  });
+
+  it('the «Скопировать некупленное» button: disabled for an empty list, enabled while there are unchecked products, disabled when all are checked', () => {
+    const elements = makeElements();
+    const view = createShoppingView(elements);
+
+    view.render([], []);
+    expect(elements.copyButton.disabled).toBe(true);
+
+    const entries = entriesOf('огурцы - 1 кг\nхлеб - 1 шт');
+    view.render(sortShopping(entries), []);
+    expect(elements.copyButton.disabled).toBe(false);
+
+    const cucumbers = entries[0];
+    if (cucumbers === undefined) {
+      throw new Error('продукты не разобрались');
+    }
+    // Отмечен один продукт — копировать ещё есть что.
+    const oneMarked = updateShoppingItem(entries, cucumbers, { check: true });
+    view.render(sortShopping(oneMarked?.items ?? []), []);
+    expect(elements.copyButton.disabled).toBe(false);
+
+    // Отмечены все — копировать нечего.
+    const allMarked = updateShoppingItem(oneMarked?.items ?? [], entries[1] ?? cucumbers, { check: true });
+    view.render(sortShopping(allMarked?.items ?? []), []);
+    expect(elements.copyButton.disabled).toBe(true);
+
+    // Снятие всех отметок возвращает кнопку.
+    view.render(sortShopping(setAllShoppingChecks(allMarked?.items ?? [], false)), []);
+    expect(elements.copyButton.disabled).toBe(false);
+    // Представление кнопку не переименовывает: текст задан в разметке.
+    expect(elements.copyButton.textContent).toBe('Скопировать некупленное');
+  });
+
+  it('unchecked products of a collapsed section keep the «Скопировать некупленное» button enabled', () => {
+    const elements = makeElements();
+    const view = createShoppingView(elements);
+    const entries = entriesOf('огурцы - 1 кг\nхлеб - 1 шт');
+    view.render(sortShopping(entries), []);
+
+    sectionNodes(sectionsOf(elements.list)[0] ?? document.createElement('li')).toggle?.click();
+    expect(sectionNodes(sectionsOf(elements.list)[0] ?? document.createElement('li')).list?.hidden).toBe(true);
+    // Группа «Овощи» свёрнута, но «огурцы» в ней не куплены.
+    expect(elements.copyButton.disabled).toBe(false);
+
+    const cucumbers = entries[0];
+    if (cucumbers === undefined) {
+      throw new Error('продукты не разобрались');
+    }
+    // Отмечены продукты обеих групп — свёрнутой в том числе.
+    const both = updateShoppingItem(updateShoppingItem(entries, cucumbers, { check: true })?.items ?? [], entries[1] ?? cucumbers, { check: true });
+    view.render(sortShopping(both?.items ?? []), []);
+    expect(elements.copyButton.disabled).toBe(true);
+  });
+
+  it('setCopyNotice: the text is shown as text with the class of its kind; null hides the block', () => {
+    const elements = makeElements();
+    const view = createShoppingView(elements);
+
+    view.setCopyNotice({ kind: 'info', text: 'Список скопирован' });
+    expect(elements.copyNotice.hidden).toBe(false);
+    expect(elements.copyNotice.textContent).toBe('Список скопирован');
+    expect(elements.copyNotice.className).toBe('notice notice-info shopping-copy-notice');
+
+    view.setCopyNotice({ kind: 'warning', text: '<b>нет доступа</b>' });
+    expect(elements.copyNotice.hidden).toBe(false);
+    expect(elements.copyNotice.textContent).toBe('<b>нет доступа</b>');
+    expect(elements.copyNotice.children.length).toBe(0);
+    expect(elements.copyNotice.className).toBe('notice notice-warning shopping-copy-notice');
+
+    view.setCopyNotice(null);
+    expect(elements.copyNotice.hidden).toBe(true);
+    expect(elements.copyNotice.textContent).toBe('');
   });
 });
