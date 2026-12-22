@@ -25,8 +25,11 @@ function emitIndexCopy(): Plugin {
 // и его копия dist/index.html для открытия по корню сайта.
 // appType 'mpa': страница статическая, клиентской маршрутизации нет,
 // поэтому неизвестные адреса должны давать 404, а не отдавать приложение.
+// base './': адреса манифеста и иконок в собранной странице остаются относительными —
+// приложение открывается и из корня сайта, и из подкаталога (GitHub Pages), и файлом.
 export default defineConfig({
   appType: 'mpa',
+  base: './',
   plugins: [viteSingleFile(), emitIndexCopy()],
   build: {
     rollupOptions: {

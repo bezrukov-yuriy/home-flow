@@ -7,4 +7,23 @@ export default tseslint.config(
   { ignores: ['dist/'] },
   js.configs.recommended,
   ...tseslint.configs.recommended,
+  {
+    // Service worker — классический скрипт с глобалами окружения worker'а.
+    files: ['public/**/*.js'],
+    languageOptions: {
+      globals: {
+        self: 'readonly',
+        caches: 'readonly',
+        fetch: 'readonly',
+        Request: 'readonly',
+        Response: 'readonly',
+        URL: 'readonly',
+      },
+    },
+  },
+  {
+    // Служебные скрипты Node.
+    files: ['scripts/**/*.mjs'],
+    languageOptions: { globals: { console: 'readonly', Buffer: 'readonly' } },
+  },
 );

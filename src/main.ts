@@ -7,6 +7,7 @@ import { systemClock } from './services/clock';
 import { createSystemConfirm } from './services/confirm';
 import { createBrowserConfigFile } from './services/configFile';
 import { createBrowserPageLocation } from './services/pageLocation';
+import { createBrowserServiceWorkerRegistrar } from './services/serviceWorker';
 import {
   createKeyValueStorage,
   createScheduleStorage,
@@ -31,6 +32,9 @@ const TODO_STORAGE_KEY = 'todo-list';
 
 /** Ключ списка покупок: JSON-массив объектов {name, count, unit, check}. */
 const SHOPPING_STORAGE_KEY = 'shopping-list';
+
+/** Адрес service worker относительно страницы: кэширует оболочку приложения для работы без сети. */
+const SERVICE_WORKER_URL = 'sw.js';
 
 function getRequiredElement<T extends HTMLElement>(id: string, constructor: { new (): T }): T {
   const element = document.getElementById(id);
@@ -146,3 +150,7 @@ createConfigApp({
     shoppingApp.start();
   },
 }).start();
+
+// Service worker кэширует оболочку приложения и отдаёт её без сети (PWA). Приложение
+// работает и без него: старый браузер или страница, открытая файлом, — регистрация пропускается.
+void createBrowserServiceWorkerRegistrar(SERVICE_WORKER_URL).register();

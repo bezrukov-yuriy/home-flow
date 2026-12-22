@@ -1,5 +1,5 @@
 # dist/ не игнорируется: собранная версия публикуется в репозитории;
-# на GitHub Pages её собирает workflow .github/workflows/pages.yml
+# на GitHub Pages её собирает workflow .github/workflows/deploy.yml
 node_modules/
 coverage/
 *.log
