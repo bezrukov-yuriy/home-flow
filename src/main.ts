@@ -4,6 +4,7 @@ import { createConfigApp } from './app/createConfigApp';
 import { createScheduleApp } from './app/createScheduleApp';
 import { createShoppingApp } from './app/createShoppingApp';
 import { createTabsApp } from './app/createTabsApp';
+import { createTabsSettingsApp } from './app/createTabsSettingsApp';
 import { createDailyTodoApp, createTodoApp } from './app/createTodoApp';
 import { createSupabaseAuthService } from './services/authService';
 import { systemClock } from './services/clock';
@@ -13,6 +14,7 @@ import { createSupabaseCloudConfigService } from './services/cloudConfigService'
 import { createBrowserPageLocation } from './services/pageLocation';
 import { createBrowserServiceWorkerRegistrar } from './services/serviceWorker';
 import {
+  createHiddenTabsStorage,
   createKeyValueStorage,
   createScheduleStorage,
   createShoppingStorage,
@@ -28,6 +30,7 @@ import { createConfigView } from './ui/configView';
 import { createDayScheduleView } from './ui/dayScheduleView';
 import { createShoppingView } from './ui/shoppingView';
 import type { TabDefinition } from './ui/tabs';
+import { createTabsSettingsView } from './ui/tabsSettingsView';
 import { createTodoView } from './ui/todoView';
 
 /**
@@ -49,11 +52,20 @@ const SHOPPING_STORAGE_KEY = 'shopping-list';
 /** Ключ активной вкладки: id вкладки текстом — при следующем открытии страницы она откроется снова. */
 const TAB_STORAGE_KEY = 'active-tab';
 
+/** Ключ списка скрытых вкладок: JSON-массив id вкладок, которые не показываются в переключателе. */
+const HIDDEN_TABS_STORAGE_KEY = 'hidden-tabs';
+
 /**
- * Ключи данных приложения: они входят в конфигурацию — в файл и в облачное хранилище.
+ * Ключи данных приложения: они входят в облачную конфигурацию и в файл конфигурации.
  * Ключ active-tab — состояние интерфейса, а не данные: в конфигурацию он не входит.
  */
 const CONFIG_KEYS: readonly string[] = [SCHEDULE_STORAGE_KEY, TODO_STORAGE_KEY, DAILY_STORAGE_KEY, SHOPPING_STORAGE_KEY];
+
+/**
+ * Ключи файла конфигурации: данные приложения и скрытые вкладки. Скрытые вкладки — настройка
+ * браузера: в файл они входят, в облако — нет, данные облака сравниваются и восстанавливаются без них.
+ */
+const FILE_KEYS: readonly string[] = [...CONFIG_KEYS, HIDDEN_TABS_STORAGE_KEY];
 
 /** Адрес service worker относительно страницы: кэширует оболочку приложения для работы без сети. */
 const SERVICE_WORKER_URL = 'sw.js';
@@ -163,6 +175,7 @@ const tabsApp = createTabsApp({
   definitions: TAB_DEFINITIONS,
   location: createBrowserPageLocation(),
   storage: createTabStorage(TAB_STORAGE_KEY, getStorage),
+  hiddenTabs: createHiddenTabsStorage(HIDDEN_TABS_STORAGE_KEY, getStorage),
   onSwitch(id) {
     // Расписание обновляется по таймеру; при возврате на его вкладку обновляем сразу,
     // чтобы не ждать следующей границы минуты.
@@ -191,12 +204,29 @@ shoppingApp.start();
 tabsApp.start();
 
 /**
+ * Окно «Настроить вкладки» — пункт меню кнопки аккаунта: галочки скрывают вкладки переключателя.
+ * Только в браузере с поддержкой <dialog>: иначе все вкладки остаются видимыми.
+ */
+const tabsSettingsDialog = document.getElementById('tabs-dialog');
+const tabsSettingsApp =
+  tabsSettingsDialog instanceof HTMLDialogElement
+    ? createTabsSettingsApp({
+        definitions: TAB_DEFINITIONS,
+        tabs: tabsApp,
+        view: createTabsSettingsView({ dialog: tabsSettingsDialog }),
+      })
+    : null;
+tabsSettingsApp?.start();
+
+/**
  * Перезапускает приложения вкладок: каждое перечитывает хранилище, как при открытии страницы.
  * Так данные, записанные в хранилище поверх приложений, — загруженная конфигурация из файла
  * или из облака (app/createCloudSyncApp.ts) — появляются во всех вкладках сразу,
  * не покидая текущей.
  */
 function restartTabApps(): void {
+  // Скрытые вкладки входят в файл конфигурации: переключатель перечитывает их из хранилища.
+  tabsApp.refresh();
   scheduleApp.stop();
   scheduleApp.start();
   todoApp.stop();
@@ -213,7 +243,7 @@ const keyValueStorage = createKeyValueStorage(getStorage);
 createConfigApp({
   saveButton: getRequiredElement('config-save', HTMLButtonElement),
   loadButton: getRequiredElement('config-load', HTMLButtonElement),
-  keys: CONFIG_KEYS,
+  keys: FILE_KEYS,
   storage: keyValueStorage,
   file: createBrowserConfigFile(),
   clock: systemClock,
@@ -249,6 +279,7 @@ function startAccountApps(): void {
   const authView = createAuthView({
     dialog,
     accountButton: getRequiredElement('account-button', HTMLButtonElement),
+    accountMenu: getRequiredElement('account-menu', HTMLElement),
     accountStatus: getRequiredElement('account-status', HTMLElement),
   });
   const cloudSyncApp = createCloudSyncApp({
@@ -268,6 +299,8 @@ function startAccountApps(): void {
     // Адрес страницы без параметров адреса и якоря: по нему ссылка из письма возвращает в приложение.
     redirectUrl: `${window.location.origin}${window.location.pathname}`,
     retry: () => cloudSyncApp.retry(),
+    // Пункт меню «Настроить вкладки» открывает окно настройки вкладок.
+    configureTabs: () => tabsSettingsApp?.open(),
   }).start();
   cloudSyncApp.start();
 }

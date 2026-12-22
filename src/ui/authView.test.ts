@@ -27,6 +27,7 @@ function elements(): AuthViewElements {
   return {
     dialog: element('auth-dialog', HTMLDialogElement),
     accountButton: element('account-button', HTMLButtonElement),
+    accountMenu: element('account-menu', HTMLElement),
     accountStatus: element('account-status', HTMLElement),
   };
 }
@@ -74,7 +75,6 @@ describe('createAuthView', () => {
     it('without an account the button offers to sign in and the indicator is hidden', () => {
       expect(field('account-email').textContent).toBe('Войти');
       expect(accountButton.getAttribute('aria-label')).toBe('Войти');
-      expect(accountButton.getAttribute('aria-haspopup')).toBe('dialog');
       expect(accountStatus.hidden).toBe(true);
     });
 
@@ -90,7 +90,7 @@ describe('createAuthView', () => {
       expect(field('account-status-label').textContent).toBe('Синхронизация включена');
     });
 
-    it('every status has its own icon and full text for screen readers and the tooltip', () => {
+    it('every status has its own icon and full text for screen readers and the status button', () => {
       view.setAccount(ALICE);
 
       const expected: readonly (readonly [SyncStatus, string, string])[] = [
@@ -104,7 +104,7 @@ describe('createAuthView', () => {
         expect(accountStatus.dataset['status']).toBe(status);
         expect(field('account-status-icon').textContent).toBe(icon);
         expect(field('account-status-label').textContent).toBe(label);
-        expect(accountStatus.title).toBe(label);
+        expect(element('account-status-toggle', HTMLButtonElement).getAttribute('aria-label')).toBe(label);
       }
     });
 
@@ -115,22 +115,24 @@ describe('createAuthView', () => {
       view.setError('Данные в облаке не читаются: данные браузера не изменены');
 
       expect(field('account-status-label').textContent).toBe('Данные в облаке не читаются: данные браузера не изменены');
-      expect(accountStatus.title).toBe('Данные в облаке не читаются: данные браузера не изменены');
+      expect(element('account-status-toggle', HTMLButtonElement).getAttribute('aria-label')).toBe(
+        'Данные в облаке не читаются: данные браузера не изменены',
+      );
 
       view.setError(null);
 
       expect(field('account-status-label').textContent).toBe('Ошибка синхронизации');
     });
 
-    it('no network keeps its own status text: the data is safe in the browser', () => {
+    it('no network keeps its own status text: the data is safe in the browser, and the menu offers «Повторить»', () => {
       view.setAccount(ALICE);
       view.setStatus('offline');
 
       view.setError('Нет соединения с сервером');
 
       expect(field('account-status-label').textContent).toBe('Нет сети: изменения сохранены в браузере');
-      expect(field('auth-account-error').textContent).toBe('Нет соединения с сервером');
-      expect(field('auth-retry').hidden).toBe(false);
+      expect(element('account-status-popup', HTMLElement).textContent).toBe('Нет сети: изменения сохранены в браузере');
+      expect(element('account-menu-retry', HTMLButtonElement).hidden).toBe(false);
     });
 
     it('signing out returns the button to «Войти» and hides the indicator', () => {
@@ -140,17 +142,283 @@ describe('createAuthView', () => {
       expect(field('account-email').textContent).toBe('Войти');
       expect(accountStatus.hidden).toBe(true);
     });
+  });
 
-    it('the account button reports a click', () => {
-      const listener = vi.fn();
-      view.onOpen(listener);
+  describe('account menu', () => {
+    const menu = (): HTMLElement => element('account-menu', HTMLElement);
+    const item = (id: string): HTMLButtonElement => element(id, HTMLButtonElement);
+
+    /** Видимые пункты меню — по id, в порядке показа. */
+    function items(): string[] {
+      return [...menu().querySelectorAll('button')]
+        .filter((button) => !button.hidden)
+        .map((button) => button.id);
+    }
+
+    it('a click on the account button opens the menu; a second click closes it', () => {
+      expect(menu().hidden).toBe(true);
+      expect(accountButton.getAttribute('aria-expanded')).toBe('false');
+      expect(accountButton.getAttribute('aria-controls')).toBe('account-menu');
 
       accountButton.click();
-      expect(listener).toHaveBeenCalledTimes(1);
 
-      view.onOpen(listener)();
+      expect(menu().hidden).toBe(false);
+      expect(accountButton.getAttribute('aria-expanded')).toBe('true');
+
       accountButton.click();
-      expect(listener).toHaveBeenCalledTimes(1);
+
+      expect(menu().hidden).toBe(true);
+      expect(accountButton.getAttribute('aria-expanded')).toBe('false');
+    });
+
+    it('signed out, the menu offers «Войти» and «Настроить вкладки»', () => {
+      accountButton.click();
+
+      expect(items()).toEqual(['account-menu-signin', 'account-menu-tabs']);
+      expect(item('account-menu-signin').textContent).toBe('Войти');
+    });
+
+    it('signed in, the menu offers «Настроить вкладки» and «Выйти»; a sync error adds «Повторить»', () => {
+      view.setAccount(ALICE);
+      accountButton.click();
+
+      expect(items()).toEqual(['account-menu-tabs', 'account-menu-signout']);
+      expect(item('account-menu-tabs').textContent).toBe('Настроить вкладки');
+      expect(item('account-menu-signout').textContent).toBe('Выйти');
+
+      view.setError('Нет соединения с сервером');
+      expect(items()).toEqual(['account-menu-retry', 'account-menu-tabs', 'account-menu-signout']);
+
+      view.setError(null);
+      expect(items()).toEqual(['account-menu-tabs', 'account-menu-signout']);
+    });
+
+    it('an open menu follows the account', () => {
+      accountButton.click();
+      view.setAccount(ALICE);
+      expect(items()).toEqual(['account-menu-tabs', 'account-menu-signout']);
+
+      view.setAccount(null);
+      expect(items()).toEqual(['account-menu-signin', 'account-menu-tabs']);
+    });
+
+    it('a click inside the menu keeps it open; a click outside and Esc close it', () => {
+      accountButton.click();
+
+      menu().click();
+      expect(menu().hidden).toBe(false);
+
+      document.body.click();
+      expect(menu().hidden).toBe(true);
+
+      accountButton.click();
+      document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+      expect(menu().hidden).toBe(true);
+    });
+
+    it('the menu and the status popup never stay open together', () => {
+      view.setAccount(ALICE);
+      accountButton.click();
+
+      element('account-status-toggle', HTMLButtonElement).click();
+      expect(menu().hidden).toBe(true);
+      expect(field('account-status-popup').hidden).toBe(false);
+
+      accountButton.click();
+      expect(menu().hidden).toBe(false);
+      expect(field('account-status-popup').hidden).toBe(true);
+    });
+
+    it('«Войти» closes the menu and opens the sign-in window', () => {
+      accountButton.click();
+
+      item('account-menu-signin').click();
+
+      expect(menu().hidden).toBe(true);
+      expect(view.isOpen()).toBe(true);
+      expect(view.mode()).toBe('signin');
+    });
+
+    it('«Выйти», «Повторить» and «Настроить вкладки» close the menu, report their clicks and open nothing', () => {
+      const signOut = vi.fn();
+      const retry = vi.fn();
+      const configureTabs = vi.fn();
+      view.onSignOut(signOut);
+      view.onRetry(retry);
+      view.onConfigureTabs(configureTabs);
+      view.setAccount(ALICE);
+      view.setError('Ошибка');
+
+      accountButton.click();
+      item('account-menu-signout').click();
+      expect(signOut).toHaveBeenCalledTimes(1);
+      expect(menu().hidden).toBe(true);
+
+      accountButton.click();
+      item('account-menu-retry').click();
+      expect(retry).toHaveBeenCalledTimes(1);
+      expect(menu().hidden).toBe(true);
+
+      accountButton.click();
+      item('account-menu-tabs').click();
+      expect(configureTabs).toHaveBeenCalledTimes(1);
+      expect(menu().hidden).toBe(true);
+
+      expect(view.isOpen()).toBe(false);
+    });
+
+    it('after unsubscribing the menu items report nothing', () => {
+      const signOut = vi.fn();
+      const retry = vi.fn();
+      const configureTabs = vi.fn();
+      view.onSignOut(signOut)();
+      view.onRetry(retry)();
+      view.onConfigureTabs(configureTabs)();
+      view.setAccount(ALICE);
+      view.setError('Ошибка');
+      accountButton.click();
+
+      item('account-menu-signout').click();
+      accountButton.click();
+      item('account-menu-retry').click();
+      accountButton.click();
+      item('account-menu-tabs').click();
+
+      expect(signOut).not.toHaveBeenCalled();
+      expect(retry).not.toHaveBeenCalled();
+      expect(configureTabs).not.toHaveBeenCalled();
+    });
+
+    it('a chosen item returns the focus to the account button', () => {
+      accountButton.click();
+      item('account-menu-tabs').focus();
+
+      item('account-menu-tabs').click();
+
+      expect(document.activeElement).toBe(accountButton);
+    });
+
+    it('opening the account window closes the menu', () => {
+      accountButton.click();
+
+      view.open('signin');
+
+      expect(menu().hidden).toBe(true);
+    });
+  });
+
+  describe('status popup', () => {
+    const toggle = (): HTMLButtonElement => element('account-status-toggle', HTMLButtonElement);
+    const popup = (): HTMLElement => element('account-status-popup', HTMLElement);
+
+    it('a click on the status icon opens the popup with the full status text; the icon button reports it', () => {
+      view.setAccount(ALICE);
+      expect(popup().hidden).toBe(true);
+      expect(toggle().getAttribute('aria-expanded')).toBe('false');
+
+      toggle().click();
+
+      expect(popup().hidden).toBe(false);
+      expect(popup().textContent).toBe('Синхронизация включена');
+      expect(toggle().getAttribute('aria-expanded')).toBe('true');
+      expect(toggle().getAttribute('aria-controls')).toBe('account-status-popup');
+    });
+
+    it('a click on the glyph is a click on the icon button', () => {
+      view.setAccount(ALICE);
+
+      field('account-status-icon').click();
+
+      expect(popup().hidden).toBe(false);
+    });
+
+    it('a second click on the icon closes the popup', () => {
+      view.setAccount(ALICE);
+      toggle().click();
+
+      toggle().click();
+
+      expect(popup().hidden).toBe(true);
+      expect(toggle().getAttribute('aria-expanded')).toBe('false');
+    });
+
+    it('while open, the popup follows the status and the error', () => {
+      view.setAccount(ALICE);
+      toggle().click();
+
+      view.setStatus('synced');
+      expect(popup().textContent).toBe('Сохранено в облако');
+      expect(popup().hidden).toBe(false);
+
+      view.setStatus('error');
+      expect(popup().textContent).toBe('Ошибка синхронизации');
+
+      view.setError('Данные в облаке не читаются: данные браузера не изменены');
+      expect(popup().textContent).toBe('Данные в облаке не читаются: данные браузера не изменены');
+      expect(popup().dataset['status']).toBe('error');
+    });
+
+    it('a click inside the popup keeps it open; a click outside closes it', () => {
+      view.setAccount(ALICE);
+      toggle().click();
+
+      popup().click();
+      expect(popup().hidden).toBe(false);
+
+      document.body.click();
+      expect(popup().hidden).toBe(true);
+    });
+
+    it('Esc closes the popup; other keys leave it open', () => {
+      view.setAccount(ALICE);
+      toggle().click();
+
+      document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'a', bubbles: true }));
+      expect(popup().hidden).toBe(false);
+
+      toggle().dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+      expect(popup().hidden).toBe(true);
+    });
+
+    it('a closed popup ignores clicks and keys: nothing fails after it is hidden', () => {
+      view.setAccount(ALICE);
+      toggle().click();
+      toggle().click();
+
+      expect(() => {
+        document.body.click();
+        document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+      }).not.toThrow();
+      expect(popup().hidden).toBe(true);
+    });
+
+    it('opening the account window closes the popup', () => {
+      view.setAccount(ALICE);
+      toggle().click();
+
+      view.open('signin');
+
+      expect(popup().hidden).toBe(true);
+    });
+
+    it('signing out closes the popup together with the indicator; signing in again does not reopen it', () => {
+      view.setAccount(ALICE);
+      toggle().click();
+
+      view.setAccount(null);
+      expect(popup().hidden).toBe(true);
+      expect(accountStatus.hidden).toBe(true);
+
+      view.setAccount(ALICE);
+      expect(popup().hidden).toBe(true);
+      expect(toggle().getAttribute('aria-expanded')).toBe('false');
+    });
+
+    it('without an account the icon does not open the popup', () => {
+      toggle().click();
+
+      expect(popup().hidden).toBe(true);
+      expect(toggle().getAttribute('aria-expanded')).toBe('false');
     });
   });
 
@@ -209,7 +477,7 @@ describe('createAuthView', () => {
 
     it('every mode has a title, and the form modes are exactly those with fields', () => {
       const modes = Object.keys(AUTH_MODES);
-      expect(modes.sort()).toEqual(['account', 'conflict', 'new-password', 'reset', 'signin', 'signup']);
+      expect(modes.sort()).toEqual(['conflict', 'new-password', 'reset', 'signin', 'signup']);
       for (const [mode, spec] of Object.entries(AUTH_MODES)) {
         expect(spec.title.length, mode).toBeGreaterThan(0);
         expect(spec.email || spec.password !== null, mode).toBe(spec.form !== null);
@@ -240,45 +508,6 @@ describe('createAuthView', () => {
       expect(element('auth-password', HTMLInputElement).value).toBe('');
       expect(field('auth-message').hidden).toBe(true);
       expect(element('auth-email', HTMLInputElement).value).toBe('alice@example.test');
-    });
-
-    it('account mode: the form gives way to the account block with the address, status and sign-out', () => {
-      view.setAccount(ALICE);
-      view.setStatus('synced');
-      view.setError('Хранилище недоступно');
-
-      view.open('account');
-
-      expect(field('auth-form').hidden).toBe(true);
-      expect(field('auth-account').hidden).toBe(false);
-      expect(field('auth-conflict').hidden).toBe(true);
-      expect(field('auth-title').textContent).toBe('Аккаунт');
-      expect(field('auth-account-email').textContent).toBe('alice@example.test');
-      expect(field('auth-account-status').textContent).toBe('Сохранено в облако');
-      expect(field('auth-account-error').textContent).toBe('Хранилище недоступно');
-      expect(field('auth-account-error').hidden).toBe(false);
-      expect(field('auth-retry').hidden).toBe(false);
-    });
-
-    it('account mode follows later changes of the account and status', () => {
-      view.setAccount(ALICE);
-      view.open('account');
-
-      view.setStatus('error');
-      view.setError(null);
-      expect(field('auth-account-status').textContent).toBe('Ошибка синхронизации');
-      expect(field('auth-account-error').hidden).toBe(true);
-      expect(field('auth-retry').hidden).toBe(true);
-
-      view.setAccount({ id: 'user-bob', email: 'bob@example.test' });
-      expect(field('auth-account-email').textContent).toBe('bob@example.test');
-    });
-
-    it('account mode without an account shows no address and no «Повторить»', () => {
-      view.open('account');
-
-      expect(field('auth-account-email').textContent).toBe('');
-      expect(field('auth-retry').hidden).toBe(true);
     });
   });
 
@@ -606,32 +835,10 @@ describe('createAuthView', () => {
     });
   });
 
-  describe('account actions', () => {
-    it('«Выйти» and «Повторить» report their clicks', () => {
-      const signOut = vi.fn();
-      const retry = vi.fn();
-      view.onSignOut(signOut);
-      view.onRetry(retry);
-
-      element('auth-signout', HTMLButtonElement).click();
-      element('auth-retry', HTMLButtonElement).click();
-
-      expect(signOut).toHaveBeenCalledTimes(1);
-      expect(retry).toHaveBeenCalledTimes(1);
-
-      view.onSignOut(signOut)();
-      view.onRetry(retry)();
-      element('auth-signout', HTMLButtonElement).click();
-      element('auth-retry', HTMLButtonElement).click();
-      expect(signOut).toHaveBeenCalledTimes(1);
-      expect(retry).toHaveBeenCalledTimes(1);
-    });
-  });
-
   it('status updates while signed out do not show the indicator', () => {
     view.setStatus('error');
 
     expect(accountStatus.hidden).toBe(true);
-    expect(accountStatus.title).toBe('');
+    expect(element('account-status-toggle', HTMLButtonElement).getAttribute('aria-label')).toBe('');
   });
 });

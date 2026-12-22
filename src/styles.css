@@ -96,6 +96,11 @@ h1 {
   border-color: var(--color-accent);
 }
 
+/* Скрытая вкладка — из окна «Настроить вкладки»: её кнопки в переключателе нет */
+.tab[hidden] {
+  display: none;
+}
+
 /* На узком экране вкладки теснее, чтобы три уместились в строку */
 
 @media (max-width: 560px) {
@@ -120,7 +125,10 @@ h1 {
 .auth-button:focus-visible,
 .auth-link:focus-visible,
 .auth-close:focus-visible,
-.auth-password-toggle:focus-visible {
+.auth-password-toggle:focus-visible,
+.account-status-toggle:focus-visible,
+.account-menu-button:focus-visible,
+.tabs-setting-check:focus-visible {
   outline: 2px solid var(--color-accent);
   outline-offset: 2px;
 }
@@ -128,6 +136,8 @@ h1 {
 /* Кнопки-иконки: аккаунт, сохранение и загрузка конфигурации; по высоте — как вкладки той же строки */
 
 .topbar-actions {
+  /* От этого блока позиционируются всплывающие блоки его кнопок: меню аккаунта и текст статуса */
+  position: relative;
   grid-area: tools;
   display: flex;
   justify-self: end;
@@ -680,7 +690,8 @@ h1 {
 
 /* Аккаунт и облачная синхронизация */
 
-/* Индикатор статуса синхронизации слева от кнопки аккаунта: значок, полный текст — в подсказке */
+/* Индикатор статуса синхронизации слева от кнопки аккаунта: значок-кнопка, полный текст —
+   во всплывающем блоке по нажатию на значок */
 .account-status {
   display: inline-flex;
   align-items: center;
@@ -704,6 +715,47 @@ h1 {
   color: var(--color-warning);
 }
 
+/* Значок — кнопка на всю высоту строки: открывает и закрывает всплывающий текст.
+   Цвет статуса при наведении сохраняется, подсвечивается только фон */
+
+.account-status-toggle {
+  align-self: stretch;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 24px;
+  padding: 0 4px;
+  font: inherit;
+  color: inherit;
+  background: none;
+  border: 0;
+  border-radius: var(--radius);
+  cursor: pointer;
+}
+
+.account-status-toggle:hover {
+  background: rgba(255, 255, 255, 0.08);
+}
+
+/* Всплывающий текст статуса: от левого края индикатора, не шире блока кнопок и 320 px.
+   Внизу — под кнопками; цвет текста — цвет статуса индикатора */
+
+.account-status-popup {
+  position: absolute;
+  top: calc(100% + 8px);
+  left: 0;
+  z-index: 1;
+  width: max-content;
+  max-width: min(320px, 100%);
+  padding: 10px 16px;
+  font-size: 14px;
+  line-height: 1.4;
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.4);
+}
+
 /* Кнопка аккаунта: значок и, когда есть вход, адрес email */
 .account-button {
   width: auto;
@@ -717,6 +769,8 @@ h1 {
 /* Блоки с собственным display скрываются атрибутом hidden не полностью — прячем явно */
 .account-button[hidden],
 .account-status[hidden],
+.account-menu[hidden],
+.account-menu-button[hidden],
 .auth-links[hidden],
 .auth-loading[hidden] {
   display: none;
@@ -740,6 +794,45 @@ h1 {
   .account-button {
     max-width: 96px;
   }
+}
+
+/* Меню кнопки аккаунта — всплывающий блок под кнопками, выровнен по правому краю блока кнопок:
+   «Войти» (без входа), «Повторить» (при ошибке синхронизации), «Настроить вкладки», «Выйти» */
+
+.account-menu {
+  position: absolute;
+  top: calc(100% + 8px);
+  right: 0;
+  z-index: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: min(220px, 100%);
+  width: max-content;
+  max-width: 100%;
+  padding: 8px;
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.4);
+}
+
+.account-menu-button {
+  width: 100%;
+  padding: 10px 12px;
+  font-family: inherit;
+  font-size: 14px;
+  text-align: left;
+  color: var(--color-text);
+  background: none;
+  border: 0;
+  border-radius: var(--radius);
+  cursor: pointer;
+}
+
+.account-menu-button:hover {
+  color: var(--color-heading);
+  background: var(--color-bg);
 }
 
 /* Окно аккаунта: вход, регистрация, восстановление пароля, вопрос о данных */
@@ -903,12 +996,6 @@ h1 {
   border-color: var(--color-accent);
 }
 
-.auth-actions {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-}
-
 .auth-choice + .auth-choice,
 .auth-choice + .auth-hint,
 .auth-conflict .auth-hint {
@@ -1010,4 +1097,50 @@ h1 {
   .auth-spinner {
     animation-duration: 2s;
   }
+}
+
+/* Окно «Настроить вкладки»: список вкладок с галочками — оформление окна то же, что у окна аккаунта */
+
+.tabs-settings {
+  display: grid;
+  gap: 8px;
+  list-style: none;
+}
+
+/* Строка вкладки: метка на всю строку — галочку ставит и клик по названию */
+.tabs-setting-label {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 12px;
+  font-size: 16px;
+  background: var(--color-bg);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius);
+  cursor: pointer;
+}
+
+.tabs-setting-label:hover {
+  border-color: var(--color-accent);
+}
+
+.tabs-setting-check {
+  flex: none;
+  width: 18px;
+  height: 18px;
+  margin: 0;
+  accent-color: var(--color-accent);
+}
+
+.tabs-setting-title {
+  overflow-wrap: anywhere;
+}
+
+/* Единственная видимая вкладка: галочку снять нельзя */
+.tabs-setting-locked .tabs-setting-label {
+  cursor: default;
+}
+
+.tabs-setting-locked .tabs-setting-label:hover {
+  border-color: var(--color-border);
 }

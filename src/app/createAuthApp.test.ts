@@ -89,6 +89,7 @@ describe('createAuthApp', () => {
   let auth: FakeAuthService;
   let view: AuthView;
   let retry: Mock<() => void>;
+  let configureTabs: Mock<() => void>;
   let app: AuthApp;
 
   /** Действие пользователя: заполнить поля и отправить форму. */
@@ -102,6 +103,12 @@ describe('createAuthApp', () => {
     return settle();
   }
 
+  /** Действие пользователя: открыть меню кнопки аккаунта и выбрать в нём пункт. */
+  function chooseMenuItem(id: string): void {
+    element('account-button', HTMLButtonElement).click();
+    element(id, HTMLButtonElement).click();
+  }
+
   function message(): { hidden: boolean; text: string; kind: string } {
     const found = element('auth-message', HTMLElement);
     return { hidden: found.hasAttribute('hidden'), text: found.textContent ?? '', kind: found.className };
@@ -112,12 +119,14 @@ describe('createAuthApp', () => {
     const elements: AuthViewElements = {
       dialog: element('auth-dialog', HTMLDialogElement),
       accountButton: element('account-button', HTMLButtonElement),
+      accountMenu: element('account-menu', HTMLElement),
       accountStatus: element('account-status', HTMLElement),
     };
     view = createAuthView(elements);
     auth = new FakeAuthService();
     retry = vi.fn<() => void>();
-    const deps: AuthAppDependencies = { auth, view, redirectUrl: REDIRECT_URL, retry };
+    configureTabs = vi.fn<() => void>();
+    const deps: AuthAppDependencies = { auth, view, redirectUrl: REDIRECT_URL, retry, configureTabs };
     app = createAuthApp(deps);
   });
 
@@ -126,20 +135,8 @@ describe('createAuthApp', () => {
     document.body.innerHTML = '';
   });
 
-  describe('account button', () => {
-    it('before start the button does nothing; after start it opens sign-in', async () => {
-      element('account-button', HTMLButtonElement).click();
-      expect(view.isOpen()).toBe(false);
-
-      app.start();
-      await settle();
-      element('account-button', HTMLButtonElement).click();
-
-      expect(view.isOpen()).toBe(true);
-      expect(view.mode()).toBe('signin');
-    });
-
-    it('after start a restored session shows the address and the button opens the account', async () => {
+  describe('account menu', () => {
+    it('after start a restored session shows the address and the menu offers «Выйти», not «Войти»', async () => {
       auth.session = ALICE;
       app.start();
       await settle();
@@ -147,27 +144,48 @@ describe('createAuthApp', () => {
       expect(element('account-email', HTMLElement).textContent).toBe('alice@example.test');
       element('account-button', HTMLButtonElement).click();
 
-      expect(view.mode()).toBe('account');
-      expect(element('auth-account-email', HTMLElement).textContent).toBe('alice@example.test');
+      expect(element('account-menu', HTMLElement).hidden).toBe(false);
+      expect(element('account-menu-signout', HTMLButtonElement).hidden).toBe(false);
+      expect(element('account-menu-signin', HTMLButtonElement).hidden).toBe(true);
     });
 
-    it('a sign-in event also remembers the user', async () => {
+    it('a sign-in event also remembers the user: the menu offers «Выйти»', async () => {
       app.start();
       await settle();
 
       auth.emit({ type: 'signed-in', user: ALICE });
       element('account-button', HTMLButtonElement).click();
 
-      expect(view.mode()).toBe('account');
+      expect(element('account-menu-signout', HTMLButtonElement).hidden).toBe(false);
     });
 
-    it('after stop the button does nothing again', async () => {
+    it('without an account the menu offers «Войти», which opens the sign-in window', async () => {
       app.start();
       await settle();
-      app.stop();
 
-      element('account-button', HTMLButtonElement).click();
-      expect(view.isOpen()).toBe(false);
+      chooseMenuItem('account-menu-signin');
+
+      expect(view.isOpen()).toBe(true);
+      expect(view.mode()).toBe('signin');
+    });
+
+    it('«Выйти» before start and after stop asks nothing; after start it asks the service to sign out', async () => {
+      view.setAccount(ALICE);
+
+      chooseMenuItem('account-menu-signout');
+      await settle();
+      expect(auth.signOut).not.toHaveBeenCalled();
+
+      app.start();
+      await settle();
+      chooseMenuItem('account-menu-signout');
+      await settle();
+      expect(auth.signOut).toHaveBeenCalledTimes(1);
+
+      app.stop();
+      chooseMenuItem('account-menu-signout');
+      await settle();
+      expect(auth.signOut).toHaveBeenCalledTimes(1);
     });
   });
 
@@ -425,35 +443,46 @@ describe('createAuthApp', () => {
     });
   });
 
-  describe('sign-out and account window', () => {
-    it('«Выйти» asks the service to sign out; the signed-out event returns the window to sign-in', async () => {
+  describe('sign-out, retry and tabs settings', () => {
+    it('«Выйти» asks the service to sign out; the signed-out event returns the button and the menu to «Войти»', async () => {
       app.start();
       await settle();
       auth.emit({ type: 'signed-in', user: ALICE });
-      element('account-button', HTMLButtonElement).click();
-      expect(view.mode()).toBe('account');
 
-      element('auth-signout', HTMLButtonElement).click();
+      chooseMenuItem('account-menu-signout');
       await settle();
       expect(auth.signOut).toHaveBeenCalledTimes(1);
 
       auth.emit({ type: 'signed-out', user: null });
 
       expect(element('account-email', HTMLElement).textContent).toBe('Войти');
-      expect(view.isOpen()).toBe(true);
-      expect(view.mode()).toBe('signin');
+      expect(element('account-menu-signout', HTMLButtonElement).hidden).toBe(true);
+      expect(element('account-menu-signin', HTMLButtonElement).hidden).toBe(false);
+      expect(view.isOpen()).toBe(false);
     });
 
-    it('«Повторить» is passed to the sync application', async () => {
+    it('«Повторить» appears with a sync error and is passed to the sync application', async () => {
       app.start();
       await settle();
       view.setAccount(ALICE);
-      view.setError('Ошибка');
-      view.open('account');
+      expect(element('account-menu-retry', HTMLButtonElement).hidden).toBe(true);
 
-      element('auth-retry', HTMLButtonElement).click();
+      view.setError('Ошибка');
+      expect(element('account-menu-retry', HTMLButtonElement).hidden).toBe(false);
+
+      chooseMenuItem('account-menu-retry');
 
       expect(retry).toHaveBeenCalledTimes(1);
+    });
+
+    it('«Настроить вкладки» opens the tabs settings window', async () => {
+      app.start();
+      await settle();
+
+      chooseMenuItem('account-menu-tabs');
+
+      expect(configureTabs).toHaveBeenCalledTimes(1);
+      expect(view.isOpen()).toBe(false);
     });
 
     it('a token refresh changes nothing in the window', async () => {

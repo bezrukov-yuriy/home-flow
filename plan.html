@@ -71,16 +71,26 @@
         </div>
 
         <div class="topbar-actions">
-          <span id="account-status" class="account-status" role="status" hidden>
-            <span id="account-status-icon" class="account-status-icon" aria-hidden="true"></span>
-            <span id="account-status-label" class="visually-hidden"></span>
+          <span id="account-status" class="account-status" hidden>
+            <button
+              id="account-status-toggle"
+              class="account-status-toggle"
+              type="button"
+              aria-expanded="false"
+              aria-controls="account-status-popup"
+              aria-label="Статус синхронизации"
+            >
+              <span id="account-status-icon" class="account-status-icon" aria-hidden="true"></span>
+            </button>
+            <span id="account-status-label" class="visually-hidden" role="status"></span>
+            <p id="account-status-popup" class="account-status-popup" hidden></p>
           </span>
           <button
             id="account-button"
             class="icon-button account-button"
             type="button"
-            aria-haspopup="dialog"
-            aria-controls="auth-dialog"
+            aria-expanded="false"
+            aria-controls="account-menu"
             aria-label="Войти"
             title="Войти"
           >
@@ -102,6 +112,13 @@
             </svg>
             <span id="account-email" class="account-email">Войти</span>
           </button>
+
+          <div id="account-menu" class="account-menu" role="group" aria-label="Аккаунт" hidden>
+            <button id="account-menu-signin" class="account-menu-button" type="button">Войти</button>
+            <button id="account-menu-retry" class="account-menu-button" type="button" hidden>Повторить</button>
+            <button id="account-menu-tabs" class="account-menu-button" type="button">Настроить вкладки</button>
+            <button id="account-menu-signout" class="account-menu-button" type="button" hidden>Выйти</button>
+          </div>
 
           <div class="toolbar" role="group" aria-label="Конфигурация">
             <button
@@ -324,19 +341,6 @@
           <button id="auth-submit" class="auth-button auth-button-primary" type="submit">Войти</button>
         </form>
 
-        <div id="auth-account" class="auth-account" hidden>
-          <p class="auth-intro">
-            Вы вошли как <span id="auth-account-email" class="auth-account-email"></span>. Данные браузера
-            синхронизируются с облаком автоматически.
-          </p>
-          <p id="auth-account-status" class="auth-intro" role="status"></p>
-          <p id="auth-account-error" class="auth-message auth-message-warning" hidden></p>
-          <div class="auth-actions">
-            <button id="auth-retry" class="auth-button" type="button" hidden>Повторить</button>
-            <button id="auth-signout" class="auth-button" type="button">Выйти</button>
-          </div>
-        </div>
-
         <div id="auth-conflict" class="auth-conflict" hidden>
           <div class="auth-choice">
             <button id="auth-conflict-cloud" class="auth-button" type="button">Загрузить данные из облака</button>
@@ -361,6 +365,17 @@
         </div>
 
         <button id="auth-close" class="auth-close" type="button" aria-label="Закрыть">×</button>
+      </div>
+    </dialog>
+
+    <dialog id="tabs-dialog" class="auth-dialog" aria-labelledby="tabs-title">
+      <div class="auth-dialog-body">
+        <h2 id="tabs-title" class="auth-title">Настроить вкладки</h2>
+        <p class="auth-intro">Снимите галочку, чтобы не показывать вкладку. Хотя бы одна вкладка остаётся видимой.</p>
+
+        <ul id="tabs-settings" class="tabs-settings"></ul>
+
+        <button id="tabs-close" class="auth-close" type="button" aria-label="Закрыть">×</button>
       </div>
     </dialog>
 

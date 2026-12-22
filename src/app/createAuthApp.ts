@@ -1,11 +1,12 @@
 /**
- * Приложение аккаунта: связывает окно аккаунта (ui/authView.ts) с сервисом авторизации.
+ * Приложение аккаунта: связывает представление аккаунта (ui/authView.ts) с сервисом авторизации.
  *
  * Проверяет поля формы, выполняет запросы входа, регистрации, восстановления и смены пароля,
  * показывает ошибки на русском языке. Реагирует на события аккаунта: при входе закрывает окно,
  * при переходе по ссылке из письма открывает ввод нового пароля, при выходе возвращает кнопку
- * к «Войти». За статус синхронизации и вопрос о данных отвечает createCloudSyncApp —
- * с тем же представлением.
+ * к «Войти». Пункты меню кнопки аккаунта — «Выйти», «Повторить» и «Настроить вкладки» —
+ * передаются сервису и приложениям. За статус синхронизации и вопрос о данных отвечает
+ * createCloudSyncApp — с тем же представлением.
  */
 import { authErrorMessage, emailIssue, passwordIssue, signInIssue } from '../domain/auth';
 import type { AuthUser, ServiceError } from '../domain/types';
@@ -32,8 +33,10 @@ export interface AuthAppDependencies {
    * Без параметров адреса и якоря; должен быть разрешён в настройках сервиса авторизации.
    */
   readonly redirectUrl: string;
-  /** Повторяет неудачное действие синхронизации — кнопка «Повторить» в окне аккаунта. */
+  /** Повторяет неудачное действие синхронизации — пункт меню «Повторить». */
   readonly retry: () => void;
+  /** Открывает окно настройки вкладок — пункт меню «Настроить вкладки». */
+  readonly configureTabs: () => void;
 }
 
 /** Приложение аккаунта. */
@@ -159,14 +162,14 @@ export function createAuthApp(deps: AuthAppDependencies): AuthApp {
       started = true;
 
       stops.push(
-        view.onOpen(() => {
-          view.open(user === null ? 'signin' : 'account');
-        }),
         view.onSignOut(() => {
           void auth.signOut();
         }),
         view.onRetry(() => {
           deps.retry();
+        }),
+        view.onConfigureTabs(() => {
+          deps.configureTabs();
         }),
         view.onSubmit((input) => {
           void submit(input);
@@ -177,9 +180,6 @@ export function createAuthApp(deps: AuthAppDependencies): AuthApp {
         if (event.type === 'signed-out') {
           user = null;
           view.setAccount(null);
-          if (view.isOpen() && view.mode() === 'account') {
-            view.open('signin');
-          }
           return;
         }
         if (event.user === null) {

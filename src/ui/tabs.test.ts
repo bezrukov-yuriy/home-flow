@@ -8,21 +8,28 @@ function press(key: string, target: HTMLButtonElement | undefined): KeyboardEven
   return event;
 }
 
+/** Строит вкладку как в plan.html: кнопка role="tab" и её панель. */
+function makeTab(id: string, active: boolean): TabDefinition {
+  const button = document.createElement('button');
+  button.id = `tab-${id}`;
+  button.type = 'button';
+  button.setAttribute('role', 'tab');
+  button.setAttribute('aria-selected', active ? 'true' : 'false');
+  const panel = document.createElement('section');
+  panel.id = `panel-${id}`;
+  panel.hidden = !active;
+  document.body.append(button, panel);
+  return { id, button, panel };
+}
+
 /** Строит разметку как в plan.html: первая вкладка («Режим дня») активна. */
 function makeTabs(): readonly [TabDefinition, TabDefinition] {
-  const make = (id: string, active: boolean): TabDefinition => {
-    const button = document.createElement('button');
-    button.id = `tab-${id}`;
-    button.type = 'button';
-    button.setAttribute('role', 'tab');
-    button.setAttribute('aria-selected', active ? 'true' : 'false');
-    const panel = document.createElement('section');
-    panel.id = `panel-${id}`;
-    panel.hidden = !active;
-    document.body.append(button, panel);
-    return { id, button, panel };
-  };
-  return [make('schedule', true), make('todo', false)];
+  return [makeTab('schedule', true), makeTab('todo', false)];
+}
+
+/** Три вкладки: соседнюю можно скрыть, не задев активную. */
+function makeThreeTabs(): readonly [TabDefinition, TabDefinition, TabDefinition] {
+  return [makeTab('schedule', true), makeTab('todo', false), makeTab('shopping', false)];
 }
 
 describe('createTabs', () => {
@@ -130,5 +137,95 @@ describe('createTabs', () => {
 
     expect(event.defaultPrevented).toBe(false);
     expect(onChange).not.toHaveBeenCalled();
+  });
+
+  describe('hidden tabs', () => {
+    it('setHidden hides the button of the tab; the active tab and the other buttons are untouched', () => {
+      const [schedule, todo, shopping] = makeThreeTabs();
+      const tabs = createTabs([schedule, todo, shopping]);
+
+      tabs.setHidden(['todo']);
+
+      expect(todo.button.hidden).toBe(true);
+      expect(schedule.button.hidden).toBe(false);
+      expect(shopping.button.hidden).toBe(false);
+      expect(tabs.activeId()).toBe('schedule');
+      expect(schedule.panel.hidden).toBe(false);
+    });
+
+    it('a hidden tab is not opened — neither by select() nor by a click', () => {
+      const [schedule, todo, shopping] = makeThreeTabs();
+      const onChange = vi.fn();
+      const tabs = createTabs([schedule, todo, shopping], onChange);
+      tabs.setHidden(['shopping']);
+
+      tabs.select('shopping');
+      shopping.button.click();
+
+      expect(tabs.activeId()).toBe('schedule');
+      expect(onChange).not.toHaveBeenCalled();
+    });
+
+    it('← → Home End skip hidden tabs', () => {
+      const [schedule, todo, shopping] = makeThreeTabs();
+      const tabs = createTabs([schedule, todo, shopping]);
+      tabs.setHidden(['todo']);
+
+      press('ArrowRight', schedule.button);
+      expect(tabs.activeId()).toBe('shopping');
+      expect(document.activeElement).toBe(shopping.button);
+
+      press('Home', shopping.button);
+      expect(tabs.activeId()).toBe('schedule');
+
+      press('ArrowLeft', schedule.button);
+      expect(tabs.activeId()).toBe('shopping');
+
+      press('End', shopping.button);
+      expect(tabs.activeId()).toBe('shopping');
+    });
+
+    it('hiding the active tab opens the first visible one and reports the switch', () => {
+      const [schedule, todo, shopping] = makeThreeTabs();
+      const onChange = vi.fn();
+      const tabs = createTabs([schedule, todo, shopping], onChange);
+
+      tabs.setHidden(['schedule']);
+
+      expect(tabs.activeId()).toBe('todo');
+      expect(schedule.button.hidden).toBe(true);
+      expect(todo.button.getAttribute('aria-selected')).toBe('true');
+      expect(todo.button.tabIndex).toBe(0);
+      expect(schedule.panel.hidden).toBe(true);
+      expect(todo.panel.hidden).toBe(false);
+      expect(onChange).toHaveBeenCalledTimes(1);
+      expect(onChange).toHaveBeenCalledWith('todo');
+    });
+
+    it('showing the tab again restores its button and the keys reach it', () => {
+      const [schedule, todo, shopping] = makeThreeTabs();
+      const tabs = createTabs([schedule, todo, shopping]);
+      tabs.setHidden(['todo']);
+
+      tabs.setHidden([]);
+
+      expect(todo.button.hidden).toBe(false);
+      press('ArrowRight', schedule.button);
+      expect(tabs.activeId()).toBe('todo');
+    });
+
+    it('a list hiding every tab is ignored', () => {
+      const [schedule, todo, shopping] = makeThreeTabs();
+      const onChange = vi.fn();
+      const tabs = createTabs([schedule, todo, shopping], onChange);
+
+      tabs.setHidden(['schedule', 'todo', 'shopping']);
+
+      expect(schedule.button.hidden).toBe(false);
+      expect(todo.button.hidden).toBe(false);
+      expect(shopping.button.hidden).toBe(false);
+      expect(tabs.activeId()).toBe('schedule');
+      expect(onChange).not.toHaveBeenCalled();
+    });
   });
 });

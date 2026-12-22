@@ -1,6 +1,10 @@
 /**
- * Представление аккаунта: кнопка и индикатор синхронизации в верхней строке и окно
- * (вход, регистрация, восстановление пароля, новый пароль, аккаунт, вопрос о данных).
+ * Представление аккаунта: кнопка аккаунта с меню и индикатор синхронизации в верхней строке,
+ * окно (вход, регистрация, восстановление пароля, новый пароль, вопрос о данных).
+ *
+ * Кнопка аккаунта открывает меню — всплывающий блок с действиями: «Войти» (без входа),
+ * «Повторить» (при ошибке синхронизации), «Настроить вкладки» и «Выйти» (после входа).
+ * Нажатие на значок индикатора открывает всплывающий блок с полным текстом статуса.
  *
  * Представление только показывает и сообщает о действиях пользователя; запросы к аккаунту
  * выполняет приложение (app/createAuthApp.ts). Для ядра синхронизации оно же — CloudSyncView.
@@ -9,9 +13,10 @@
 import { syncStatusLabel } from '../domain/cloudSync';
 import type { AuthUser, SyncStatus } from '../domain/types';
 import type { CloudSyncView, SyncChoice } from './cloudSyncView';
+import { createPopup } from './popup';
 
 /** Режим окна аккаунта. */
-export type AuthMode = 'signin' | 'signup' | 'reset' | 'new-password' | 'account' | 'conflict';
+export type AuthMode = 'signin' | 'signup' | 'reset' | 'new-password' | 'conflict';
 
 /** Режимы с формой: их данные приложение отправляет в AuthService. */
 export type AuthFormMode = 'signin' | 'signup' | 'reset' | 'new-password';
@@ -41,7 +46,7 @@ export interface AuthModeSpec {
   readonly title: string;
   /** Пояснение под заголовком; пустая строка — без пояснения. */
   readonly intro: string;
-  /** Режим формы; null — форма скрыта (показаны аккаунт или вопрос о данных). */
+  /** Режим формы; null — форма скрыта (показан вопрос о данных). */
   readonly form: AuthFormMode | null;
   readonly email: boolean;
   readonly password: PasswordSpec | null;
@@ -102,14 +107,6 @@ export const AUTH_MODES: Readonly<Record<AuthMode, AuthModeSpec>> = {
     password: { label: 'Новый пароль', autocomplete: 'new-password', hint: 'Минимум 6 символов' },
     links: [],
   },
-  account: {
-    title: 'Аккаунт',
-    intro: '',
-    form: null,
-    email: false,
-    password: null,
-    links: [],
-  },
   conflict: {
     title: 'Данные различаются',
     intro: 'Данные в браузере и в облаке не совпадают. Что оставить?',
@@ -120,7 +117,7 @@ export const AUTH_MODES: Readonly<Record<AuthMode, AuthModeSpec>> = {
   },
 };
 
-/** Значок индикатора по статусу синхронизации; полный текст — в подсказке и для программ чтения с экрана. */
+/** Значок индикатора по статусу синхронизации; полный текст — во всплывающем блоке и для программ чтения с экрана. */
 const STATUS_GLYPHS: Readonly<Record<SyncStatus, string>> = {
   idle: '☁',
   syncing: '⟳',
@@ -133,9 +130,14 @@ const STATUS_GLYPHS: Readonly<Record<SyncStatus, string>> = {
 export interface AuthViewElements {
   /** Окно аккаунта: <dialog> с полями и кнопками. */
   readonly dialog: HTMLDialogElement;
-  /** Кнопка аккаунта в верхней строке. */
+  /** Кнопка аккаунта в верхней строке: открывает и закрывает меню. */
   readonly accountButton: HTMLButtonElement;
-  /** Индикатор статуса синхронизации рядом с кнопкой; в разметке имеет role="status". */
+  /** Меню кнопки аккаунта — всплывающий блок рядом с кнопкой. */
+  readonly accountMenu: HTMLElement;
+  /**
+   * Индикатор статуса синхронизации рядом с кнопкой: значок-кнопка, текст для программ чтения
+   * с экрана (role="status") и всплывающий блок с полным текстом.
+   */
   readonly accountStatus: HTMLElement;
 }
 
@@ -150,13 +152,13 @@ export interface AuthView extends CloudSyncView {
   setBusy(busy: boolean): void;
   /** Показывает сообщение под полями формы; null прячет. */
   setFormMessage(message: AuthMessage | null): void;
-  /** Нажата кнопка аккаунта в верхней строке; возвращает функцию отписки. */
-  onOpen(listener: () => void): () => void;
+  /** В меню выбрано «Настроить вкладки»; возвращает функцию отписки. */
+  onConfigureTabs(listener: () => void): () => void;
   /** Отправлена форма; возвращает функцию отписки. */
   onSubmit(listener: (input: AuthInput) => void): () => void;
-  /** Нажата кнопка «Выйти»; возвращает функцию отписки. */
+  /** В меню выбрано «Выйти»; возвращает функцию отписки. */
   onSignOut(listener: () => void): () => void;
-  /** Нажата кнопка «Повторить»; возвращает функцию отписки. */
+  /** В меню выбрано «Повторить»; возвращает функцию отписки. */
   onRetry(listener: () => void): () => void;
 }
 
@@ -171,10 +173,16 @@ function required<T extends Element>(root: ParentNode, selector: string, constru
 
 /** Создаёт представление аккаунта из элементов страницы. */
 export function createAuthView(elements: AuthViewElements): AuthView {
-  const { dialog, accountButton, accountStatus } = elements;
+  const { dialog, accountButton, accountMenu, accountStatus } = elements;
   const accountEmail = required(accountButton, '#account-email', HTMLElement);
+  const menuSignin = required(accountMenu, '#account-menu-signin', HTMLButtonElement);
+  const menuRetry = required(accountMenu, '#account-menu-retry', HTMLButtonElement);
+  const menuTabs = required(accountMenu, '#account-menu-tabs', HTMLButtonElement);
+  const menuSignout = required(accountMenu, '#account-menu-signout', HTMLButtonElement);
+  const statusToggle = required(accountStatus, '#account-status-toggle', HTMLButtonElement);
   const statusIcon = required(accountStatus, '#account-status-icon', HTMLElement);
   const statusLabel = required(accountStatus, '#account-status-label', HTMLElement);
+  const statusPopupText = required(accountStatus, '#account-status-popup', HTMLElement);
   const title = required(dialog, '#auth-title', HTMLElement);
   const intro = required(dialog, '#auth-intro', HTMLElement);
   const form = required(dialog, '#auth-form', HTMLFormElement);
@@ -187,12 +195,6 @@ export function createAuthView(elements: AuthViewElements): AuthView {
   const passwordHint = required(dialog, '#auth-password-hint', HTMLElement);
   const formMessage = required(dialog, '#auth-message', HTMLElement);
   const submit = required(dialog, '#auth-submit', HTMLButtonElement);
-  const account = required(dialog, '#auth-account', HTMLElement);
-  const accountEmailText = required(dialog, '#auth-account-email', HTMLElement);
-  const accountStatusText = required(dialog, '#auth-account-status', HTMLElement);
-  const accountError = required(dialog, '#auth-account-error', HTMLElement);
-  const retry = required(dialog, '#auth-retry', HTMLButtonElement);
-  const signOut = required(dialog, '#auth-signout', HTMLButtonElement);
   const conflict = required(dialog, '#auth-conflict', HTMLElement);
   const conflictCloud = required(dialog, '#auth-conflict-cloud', HTMLButtonElement);
   const conflictLocal = required(dialog, '#auth-conflict-local', HTMLButtonElement);
@@ -208,7 +210,13 @@ export function createAuthView(elements: AuthViewElements): AuthView {
   let busy = false;
   let pendingConflict: ((choice: SyncChoice | null) => void) | null = null;
 
-  const openListeners = new Set<() => void>();
+  // Кнопка аккаунта открывает и закрывает меню; клик мимо меню и Esc закрывают его.
+  const menu = createPopup({ anchor: accountButton, popup: accountMenu });
+  // Нажатие на значок открывает и закрывает полный текст статуса; без аккаунта индикатор скрыт —
+  // нажатие ничего не открывает.
+  const statusPopup = createPopup({ anchor: statusToggle, popup: statusPopupText }, { canOpen: () => user !== null });
+
+  const configureTabsListeners = new Set<() => void>();
   const submitListeners = new Set<(input: AuthInput) => void>();
   const signOutListeners = new Set<() => void>();
   const retryListeners = new Set<() => void>();
@@ -254,21 +262,41 @@ export function createAuthView(elements: AuthViewElements): AuthView {
     passwordToggle.title = label;
   }
 
+  /** Полный текст статуса: при ошибке — её сообщение, иначе подпись статуса; без аккаунта — пусто. */
+  function statusText(): string {
+    if (user === null) {
+      return '';
+    }
+    return status === 'error' && syncError !== null ? syncError : syncStatusLabel(status);
+  }
+
+  /** Показывает пункты меню по состоянию аккаунта: «Войти» — без входа, «Выйти» — после него, «Повторить» — при ошибке синхронизации. */
+  function renderMenu(): void {
+    menuSignin.hidden = user !== null;
+    menuRetry.hidden = user === null || syncError === null;
+    menuSignout.hidden = user === null;
+  }
+
   /**
-   * Показывает статус синхронизации: значок у кнопки, полный текст — в подсказке;
-   * для ошибки он уточняется сообщением, для отсутствия сети хватает подписи статуса.
+   * Показывает статус синхронизации: значок у кнопки, полный текст — для программ чтения
+   * с экрана и во всплывающем блоке, который открывает нажатие на значок; для ошибки текст
+   * уточняется сообщением, для отсутствия сети хватает подписи статуса.
    */
   function renderStatus(): void {
-    const text = user === null ? '' : status === 'error' && syncError !== null ? syncError : syncStatusLabel(status);
+    const text = statusText();
     statusIcon.textContent = user === null ? '' : (STATUS_GLYPHS[status] ?? '');
     statusLabel.textContent = text;
+    statusToggle.setAttribute('aria-label', text);
+    statusPopupText.textContent = text;
+    statusPopupText.dataset['status'] = status;
     accountStatus.hidden = user === null;
     accountStatus.dataset['status'] = status;
-    accountStatus.title = text;
-    retry.hidden = syncError === null;
-    accountStatusText.textContent = syncStatusLabel(status);
-    accountError.textContent = syncError ?? '';
-    accountError.hidden = syncError === null;
+    if (user === null) {
+      // Индикатор скрыт — открытое всплывающее окно закрывается; иначе окно, если оно открыто,
+      // уже показывает новый текст.
+      statusPopup.hide();
+    }
+    renderMenu();
   }
 
   /** Показывает адрес email у значка аккаунта; без входа — «Войти». */
@@ -293,7 +321,6 @@ export function createAuthView(elements: AuthViewElements): AuthView {
     title.textContent = spec.title;
     intro.textContent = spec.intro;
     form.hidden = spec.form === null;
-    account.hidden = next !== 'account';
     conflict.hidden = next !== 'conflict';
     emailField.hidden = !spec.email;
     passwordField.hidden = spec.password === null;
@@ -325,9 +352,6 @@ export function createAuthView(elements: AuthViewElements): AuthView {
 
     setBusy(false);
     setFormMessage(null);
-    if (next === 'account') {
-      accountEmailText.textContent = user?.email ?? '';
-    }
   }
 
   /** Куда переходит фокус при открытии: первое видимое поле, иначе первая кнопка. */
@@ -365,6 +389,9 @@ export function createAuthView(elements: AuthViewElements): AuthView {
   }
 
   function open(next: AuthMode): void {
+    // Окно открывается поверх страницы: меню кнопки аккаунта и всплывающий текст статуса закрываются.
+    menu.hide();
+    statusPopup.hide();
     // Уход от вопроса о данных закрывает его без ответа; сам вопрос открывается заново.
     if (next !== 'conflict') {
       resolveConflict(null);
@@ -386,10 +413,37 @@ export function createAuthView(elements: AuthViewElements): AuthView {
     close();
   }
 
-  accountButton.addEventListener('click', () => {
-    for (const listener of openListeners) {
-      listener();
-    }
+  /** Пункт меню выбран: меню закрывается, и выполняется действие пункта. */
+  function chooseMenuItem(action: () => void): void {
+    menu.hide();
+    action();
+  }
+
+  menuSignin.addEventListener('click', () => {
+    chooseMenuItem(() => {
+      open('signin');
+    });
+  });
+  menuRetry.addEventListener('click', () => {
+    chooseMenuItem(() => {
+      for (const listener of retryListeners) {
+        listener();
+      }
+    });
+  });
+  menuTabs.addEventListener('click', () => {
+    chooseMenuItem(() => {
+      for (const listener of configureTabsListeners) {
+        listener();
+      }
+    });
+  });
+  menuSignout.addEventListener('click', () => {
+    chooseMenuItem(() => {
+      for (const listener of signOutListeners) {
+        listener();
+      }
+    });
   });
   closeButton.addEventListener('click', () => {
     close();
@@ -438,16 +492,6 @@ export function createAuthView(elements: AuthViewElements): AuthView {
   conflictLocal.addEventListener('click', () => {
     choose('local');
   });
-  signOut.addEventListener('click', () => {
-    for (const listener of signOutListeners) {
-      listener();
-    }
-  });
-  retry.addEventListener('click', () => {
-    for (const listener of retryListeners) {
-      listener();
-    }
-  });
 
   renderButton();
   renderStatus();
@@ -465,9 +509,6 @@ export function createAuthView(elements: AuthViewElements): AuthView {
       user = next;
       renderButton();
       renderStatus();
-      if (mode === 'account') {
-        accountEmailText.textContent = next?.email ?? '';
-      }
     },
     setStatus(next: SyncStatus) {
       status = next;
@@ -486,10 +527,10 @@ export function createAuthView(elements: AuthViewElements): AuthView {
       });
     },
 
-    onOpen(listener) {
-      openListeners.add(listener);
+    onConfigureTabs(listener) {
+      configureTabsListeners.add(listener);
       return () => {
-        openListeners.delete(listener);
+        configureTabsListeners.delete(listener);
       };
     },
     onSubmit(listener) {

@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { KeyValueStorage, ScheduleStorage, ShoppingStorage, TabStorage, TodoStorage } from './storage';
+import type { HiddenTabsStorage, KeyValueStorage, ScheduleStorage, ShoppingStorage, TabStorage, TodoStorage } from './storage';
 import {
+  createHiddenTabsStorage,
   createKeyValueStorage,
   createScheduleStorage,
   createShoppingStorage,
@@ -158,6 +159,28 @@ describe('createTabStorage', () => {
     });
     expect(broken.load()).toBeNull();
     expect(broken.save('todo')).toBe(false);
+  });
+});
+
+describe('createHiddenTabsStorage', () => {
+  it('saves then loads the list of hidden tabs under the given key', () => {
+    const mem = createMemoryStorage();
+    const storage: HiddenTabsStorage = createHiddenTabsStorage('hidden-tabs', () => mem);
+
+    expect(storage.save('["daily","shopping"]')).toBe(true);
+    expect(storage.load()).toBe('["daily","shopping"]');
+    expect(mem.getItem('hidden-tabs')).toBe('["daily","shopping"]');
+    expect(createTabStorage('active-tab', () => mem).load()).toBeNull();
+  });
+
+  it('a fresh storage yields null; a blocked storage yields null and false', () => {
+    expect(createHiddenTabsStorage('hidden-tabs', () => createMemoryStorage()).load()).toBeNull();
+
+    const broken = createHiddenTabsStorage('hidden-tabs', () => {
+      throw new Error('blocked');
+    });
+    expect(broken.load()).toBeNull();
+    expect(broken.save('[]')).toBe(false);
   });
 });
 

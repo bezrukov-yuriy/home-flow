@@ -91,6 +91,22 @@ export function createTabStorage(
   return createTextStorage(key, getStorage);
 }
 
+/** Хранилище скрытых вкладок: JSON-массив id вкладок под одним ключом. */
+export interface HiddenTabsStorage {
+  /** Сохранённый текст или null, если ничего не сохранено или хранилище недоступно. */
+  load(): string | null;
+  /** Возвращает false, если сохранить не удалось. */
+  save(text: string): boolean;
+}
+
+/** Создаёт хранилище скрытых вкладок с заданным ключом. */
+export function createHiddenTabsStorage(
+  key: string,
+  getStorage: () => Storage = () => window.localStorage,
+): HiddenTabsStorage {
+  return createTextStorage(key, getStorage);
+}
+
 /** Хранилище текстовых значений по нескольким ключам — для экспорта и импорта конфигурации. */
 export interface KeyValueStorage {
   /**
