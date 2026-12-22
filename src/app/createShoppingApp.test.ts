@@ -229,7 +229,8 @@ describe('createShoppingApp', () => {
       ]),
     );
     expect(viewRenderMock).toHaveBeenCalledTimes(1);
-    expect(viewRenderMock.mock.calls[0]?.[0]).toEqual(app.items());
+    // В показе — те же объекты в порядке групп: бананы, молоко, сахар.
+    expect(viewRenderMock.mock.calls[0]?.[0]).toEqual([app.items()[2], app.items()[0], app.items()[1]]);
     expect(viewRenderMock.mock.calls[0]?.[0].map((entry) => entry.name)).toEqual(['бананы', 'молоко', 'сахар']);
     expect(viewRenderMock.mock.calls[0]?.[1]).toEqual([]);
     expect(viewSetStorageWarningMock).toHaveBeenLastCalledWith(false);

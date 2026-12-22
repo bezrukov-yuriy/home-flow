@@ -236,11 +236,12 @@ describe('sortShopping', () => {
     const checkedCucumbers = makeItem({ name: 'огурцы', check: true });
 
     expect(sortShopping([cucumbers, tomatoes, onions])).toEqual([onions, cucumbers, tomatoes]);
+    // Неотмеченные по алфавиту: лук, помидоры; отмеченные по алфавиту: лук, огурцы.
     expect(sortShopping([tomatoes, checkedCucumbers, onions, checkedOnions])).toEqual([
       onions,
       tomatoes,
-      checkedCucumbers,
       checkedOnions,
+      checkedCucumbers,
     ]);
   });
 
@@ -251,7 +252,7 @@ describe('sortShopping', () => {
 
     const sorted = sortShopping(input);
 
-    expect(sorted).toEqual([input[2], first, second]);
+    expect(sorted).toEqual([input[2], second, first]);
     expect(sorted).not.toBe(input);
     expect(input[0]).toBe(second);
   });
@@ -294,7 +295,7 @@ describe('sectionShopping', () => {
   it('inside a group products with the same beginning of the name form a subgroup; a checked one stays after the rest', () => {
     const entries = parseShopping('помидоры маленькие - 1 шт\nогурцы - 1 кг\nпомидоры большие - 1 кг').entries;
     expect(outline(sectionShopping(sortShopping(entries)))).toEqual([
-      'Овощи:огурцы[огурцы], помидоры[помидоры большие|помидоры маленькие]',
+      'Овощи:огурцы, помидоры[помидоры большие|помидоры маленькие]',
     ]);
 
     const small = entries[0];
@@ -303,7 +304,7 @@ describe('sectionShopping', () => {
     }
     const marked = updateShoppingItem(entries, small, { check: true });
     expect(outline(sectionShopping(sortShopping(marked?.items ?? [])))).toEqual([
-      'Овощи:огурцы[огурцы], помидоры большие, помидоры маленькие',
+      'Овощи:огурцы, помидоры большие, помидоры маленькие',
     ]);
   });
 

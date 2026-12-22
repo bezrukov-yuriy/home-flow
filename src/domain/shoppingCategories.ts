@@ -56,23 +56,55 @@ export function nameWords(name: string): readonly string[] {
   return normalizeShoppingName(name).split(/[^а-яa-z]+/u).filter((word) => word !== '');
 }
 
+/** Совпадение корня со словом названия: группа, корень, номер слова и уточнение ли это слово. */
+interface RootMatch {
+  readonly id: ShoppingCategoryId;
+  readonly root: string;
+  readonly word: number;
+  /** Слово стоит после предлога — «пирожки с капустой», «приправа для курицы»: это уточнение, а не сам продукт. */
+  readonly detail: boolean;
+}
+
+/** Предлоги: слово после них описывает состав или назначение продукта. */
+const PREPOSITIONS: ReadonlySet<string> = new Set([
+  'с', 'со', 'из', 'без', 'для', 'в', 'во', 'на', 'к', 'ко', 'по', 'под', 'над', 'о', 'об', 'от', 'до', 'при', 'через',
+]);
+
+/** Лучше совпадение, чьё слово — не уточнение; затем — с более длинным корнем; затем — с более ранним словом. */
+function isBetterMatch(candidate: RootMatch, best: RootMatch): boolean {
+  if (candidate.detail !== best.detail) {
+    return !candidate.detail;
+  }
+  if (candidate.root.length !== best.root.length) {
+    return candidate.root.length > best.root.length;
+  }
+  return candidate.word < best.word;
+}
+
 /**
- * Группа продукта по его названию. Слово названия узнаёт корень, если слово начинается с него;
- * продукт относится к группе, чей корень совпал. Если совпали несколько корней, побеждает самый
- * длинный ( «печенье» длиннее «печен» — печени, «оливковое масло» не станет оливками), при равной
- * длине — корень, чьё слово стоит в названии раньше («йогурт с персиком» — йогурт). Название без
- * совпадений относится к «Прочему».
+ * Группа продукта по его названию. Слово названия узнаёт корень, если слово начинается с него.
+ * Из всех совпадений выбирается одно: сначала — совпадение со словом, которое не стоит после предлога
+ * («пирожки с капустой» — выпечка, «приправа для курицы» — «Прочее»), затем — с самым длинным корнем
+ * («печенье» длиннее «печен» — печени; «оливковое масло» не станет оливками), при равной длине —
+ * корень, чьё слово стоит в названии раньше («йогурт с персиком» — йогурт). Название без совпадений
+ * относится к «Прочему».
  */
 export function shoppingCategory(name: string): ShoppingCategoryId {
   const words = nameWords(name);
-  let best: { readonly id: ShoppingCategoryId; readonly root: string; readonly word: number } | null = null;
+  let best: RootMatch | null = null;
   for (const { id, root } of ROOTS) {
     const word = words.findIndex((candidate) => candidate.startsWith(root));
     if (word === -1) {
       continue;
     }
-    if (best === null || root.length > best.root.length || (root.length === best.root.length && word < best.word)) {
-      best = { id, root, word };
+    const match: RootMatch = {
+      id,
+      root,
+      word,
+      detail: word > 0 && PREPOSITIONS.has(words[word - 1] ?? ''),
+    };
+    if (best === null || isBetterMatch(match, best)) {
+      best = match;
     }
   }
   return best?.id ?? 'other';

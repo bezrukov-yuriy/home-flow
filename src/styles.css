@@ -647,6 +647,8 @@ h1 {
   .purchase-section-toggle {
     gap: 8px;
     padding: 8px 10px;
+    /* На узком экране заголовок «Мясное (животного происхождения)» помещается в одну строку */
+    font-size: 14px;
   }
 
   .purchase-section-list {

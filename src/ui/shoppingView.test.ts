@@ -106,8 +106,9 @@ describe('createShoppingView', () => {
 
     view.render(sortShopping(entriesOf('яйца - 10\nсахар - 0,5 кг')), []);
 
-    const sugar = row(elements.list, 0);
-    const eggs = row(elements.list, 1);
+    // «Яйца» — животного происхождения и идут раньше «Прочего»: сахар — вторая строка.
+    const eggs = row(elements.list, 0);
+    const sugar = row(elements.list, 1);
     expect(eggs?.unit?.textContent).toBe('');
     expect(eggs?.unit?.hidden).toBe(true);
     expect((sugar?.count as HTMLInputElement | null)?.value).toBe('0.5');
@@ -418,8 +419,11 @@ describe('createShoppingView: группы по категориям', () => {
     expect(view.itemFor(elements.list.querySelector('.purchase-section-toggle'))).toBeNull();
     expect(view.itemFor(sectionsOf(elements.list)[0] ?? null)).toBeNull();
     expect(view.itemFor(elements.list.querySelector('.purchase-section-list'))).toBeNull();
-    expect(view.itemFor(rowsOf(elements.list)[1] ?? null)).toBe(entries[2]);
-    expect(view.itemFor(rowsOf(elements.list)[1]?.querySelector('.purchase-check') ?? null)).toBe(entries[2]);
+    // Порядок показа: группа «Хлебобулочные» раньше «Мясного» — хлеб первая строка.
+    expect(view.itemFor(rowsOf(elements.list)[0] ?? null)).toBe(entries[1]);
+    expect(view.itemFor(rowsOf(elements.list)[1] ?? null)).toBe(entries[0]);
+    expect(view.itemFor(rowsOf(elements.list)[2] ?? null)).toBe(entries[2]);
+    expect(view.itemFor(rowsOf(elements.list)[2]?.querySelector('.purchase-check') ?? null)).toBe(entries[2]);
 
     const update = updateShoppingItem(entries, milk, { check: true });
     view.render(sortShopping(update?.items ?? []), []);

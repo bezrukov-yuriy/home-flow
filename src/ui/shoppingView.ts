@@ -264,6 +264,8 @@ export function createShoppingView(elements: ShoppingViewElements): ShoppingView
       if (!sections.some((section) => section.id === id)) {
         nodes.li.remove();
         sectionsSeen.delete(id);
+        // Группа, оставшаяся без продуктов, забывает свёрнутость: вернувшись, она развёрнута.
+        collapsed.delete(id);
       }
     }
 
