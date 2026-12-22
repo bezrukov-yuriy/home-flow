@@ -157,10 +157,12 @@ home-flow/
 
 Проект использует GitHub: репозиторий `bezrukov-yuriy/home-flow` (личный аккаунт `bezrukov-yuriy`, публичный) — `https://github.com/bezrukov-yuriy/home-flow`. Сайт — `https://bezrukov-yuriy.github.io/home-flow/`: workflow `.github/workflows/deploy.yml` при каждом изменении `main` выполняет `npm ci` → `npm run check` и публикует `dist/`; источник Pages — GitHub Actions, потому что «deploy from a branch» отдаёт только `/` или `/docs`.
 
-- Доступ к GitHub по REST API (`https://api.github.com`, заголовок `Authorization: Bearer <токен>`) — только токеном из переменной окружения `GITHUB_PERSONAL_ACCESS_TOKEN`.
+- Папка проекта — локальный git-клон репозитория: ветка `main` отслеживает `origin/main` (`https://github.com/bezrukov-yuriy/home-flow.git`).
+- Изменения публикуются обычным git, без скриптов и прямых вызовов REST API: `npm run check` → `git add -A` → `git commit` → `git push`. Если push отклонён (`origin/main` ушёл вперёд) — `git pull --rebase`, повторить проверки и отправить снова.
+- Аутентификация при `git push`/`git pull` — токеном из переменной окружения `GITHUB_PERSONAL_ACCESS_TOKEN` (экспортирована в `~/.bashrc`): в локальной конфигурации репозитория задан credential helper (`credential.https://github.com.helper` в `.git/config`), который подставляет логин `bezrukov-yuriy` и значение переменной. Сам токен нигде не записан; без переменной в окружении git запросит логин и пароль.
 - Другие токены из окружения и сохранённые git-кредиты (`~/.git-credentials`) относятся к другим системам; для GitHub их использовать нельзя.
 - Токен читается из окружения внутри команды или скрипта; записывать его в файлы, передавать аргументом командной строки и выводить в лог или ответ нельзя.
-- Публикация из этой папки идёт без git, через REST API: Git Data API (блобы → дерево → коммит → ссылка на ветку). Репозиторий без единого коммита отвечает на Git Data API ошибкой 409 «Git Repository is empty», поэтому первый коммит создаётся через Contents API одним файлом и затем заменяется полным коммитом без родителя.
+- Автор коммитов — `bezrukov-yuriy <103664978+bezrukov-yuriy@users.noreply.github.com>` (`user.name` и `user.email` в локальной конфигурации репозитория): тот же автор, что у первых коммитов; рабочий email в публичную историю не попадает.
 
 ## 10. Проверка в браузере
 
