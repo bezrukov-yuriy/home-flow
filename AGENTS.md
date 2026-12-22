@@ -169,6 +169,8 @@ home-flow/
 
 Сценарий подключается к `http://127.0.0.1:9336/json/version`, в конце шлёт `Browser.close`; временный профиль удаляется из `/mnt/c/Users/<пользователь>/AppData/Local/Temp/<имя>`.
 
+Для проверки PWA нужен живой HTTPS-адрес. После загрузки ждать `navigator.serviceWorker.ready`: состояние `activated`, `navigator.serviceWorker.controller` задан, в `caches.open('home-flow-v1')` лежит оболочка (сам `sw.js` в неё не входит — его версию отслеживает браузер); `Page.getAppManifest` и `Page.getInstallabilityErrors` возвращают пустые `errors`. Без сети: `Network.emulateNetworkConditions({ offline: true })` и повторная навигация, в том числе по адресу с `?tab=` — страница отдаётся из кэша.
+
 Для действий с файлами и системными диалогами по протоколу DevTools: скачивание — `Browser.setDownloadBehavior` (`behavior: "allowAndName"`, `eventsEnabled: true`, `downloadPath` — путь Windows) и события `Browser.downloadWillBegin` / `Browser.downloadProgress`; выбор файла — `Page.setInterceptFileChooserDialog`, событие `Page.fileChooserOpened`, затем `DOM.setFileInputFiles` с `backendNodeId`; системный `confirm` — событие `Page.javascriptDialogOpening` и ответ `Page.handleJavaScriptDialog`. Пути для Chrome — Windows (`C:\Users\<пользователь>\AppData\Local\Temp\…`), тот же каталог из WSL открывается как `/mnt/c/Users/<пользователь>/AppData/Local/Temp/…`; имя пользователя с кириллицей удобно задавать коротким именем `C:\Users\<ABCDEF~1>\…` из `%TEMP%`.
 
 Не заменяйте Windows-Chrome Linux-сборкой (скачивание `.deb`, запуск из `/tmp`): в этом WSL `~/.config/google-chrome` — симлинка на рабочий профиль пользователя, и Linux-Chrome без отдельного `--user-data-dir` пишет прямо в него.
