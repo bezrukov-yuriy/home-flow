@@ -320,15 +320,16 @@ describe('createShoppingView: группы по категориям', () => {
     const elements = makeElements();
     const view = createShoppingView(elements);
 
-    view.render(sortShopping(entriesOf('молоко - 5л\nогурцы - 1 кг\nсахар - 1 кг\nбананы - 1 кг\nхлеб - 1 шт')), []);
+    view.render(sortShopping(entriesOf('молоко - 5л\nогурцы - 1 кг\nсахар - 1 кг\nбананы - 1 кг\nрис - 1 кг\nхлеб - 1 шт')), []);
 
     const sections = sectionsOf(elements.list);
-    expect(elements.list.children.length).toBe(5);
+    expect(elements.list.children.length).toBe(6);
     expect(sections.map((section) => section.getAttribute('data-category'))).toEqual([
       'vegetables',
       'fruits',
       'bakery',
       'animal',
+      'cereals',
       'other',
     ]);
     const first = sections[0];
@@ -356,6 +357,7 @@ describe('createShoppingView: группы по категориям', () => {
       'Фрукты',
       'Хлебобулочные',
       'Мясное (животного происхождения)',
+      'Каши и крупы',
       'Прочее',
     ]);
     expect(rowsOf(elements.list).map((li) => li.querySelector('.purchase-name')?.textContent)).toEqual([
@@ -363,6 +365,7 @@ describe('createShoppingView: группы по категориям', () => {
       'бананы',
       'хлеб',
       'молоко',
+      'рис',
       'сахар',
     ]);
   });

@@ -1,13 +1,13 @@
 /**
  * Категории продуктов списка покупок — группы, которыми продукты показываются в списке:
- * «Овощи», «Фрукты», «Хлебобулочные», «Мясное (животного происхождения)» и «Прочее».
+ * «Овощи», «Фрукты», «Хлебобулочные», «Мясное (животного происхождения)», «Каши и крупы» и «Прочее».
  * Категорию определяет словарь корней (shoppingDictionary.ts): чистая логика без DOM.
  */
 import type { ShoppingCategoryEntry } from './shoppingDictionary';
-import { ANIMAL, BAKERY, FRUITS, GROCERIES, VEGETABLES } from './shoppingDictionary';
+import { ANIMAL, BAKERY, CEREALS, FRUITS, GROCERIES, VEGETABLES } from './shoppingDictionary';
 
 /** Идентификатор группы, в которой продукт показывается в списке покупок. */
-export type ShoppingCategoryId = 'vegetables' | 'fruits' | 'bakery' | 'animal' | 'other';
+export type ShoppingCategoryId = 'vegetables' | 'fruits' | 'bakery' | 'animal' | 'cereals' | 'other';
 
 /** Группа продуктов списка покупок. */
 export interface ShoppingCategory {
@@ -22,6 +22,7 @@ export const SHOPPING_CATEGORIES: readonly ShoppingCategory[] = [
   { id: 'fruits', title: 'Фрукты' },
   { id: 'bakery', title: 'Хлебобулочные' },
   { id: 'animal', title: 'Мясное (животного происхождения)' },
+  { id: 'cereals', title: 'Каши и крупы' },
   { id: 'other', title: 'Прочее' },
 ];
 
@@ -35,6 +36,7 @@ const DICTIONARY: Readonly<Record<ShoppingCategoryId, readonly ShoppingCategoryE
   fruits: FRUITS,
   bakery: BAKERY,
   animal: ANIMAL,
+  cereals: CEREALS,
   other: GROCERIES,
 };
 

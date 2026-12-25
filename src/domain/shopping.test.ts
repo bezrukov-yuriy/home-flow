@@ -249,14 +249,15 @@ describe('compareShoppingNames', () => {
 });
 
 describe('sortShopping', () => {
-  it('groups go in their order — vegetables, fruits, bakery, animal, other; inside a group — alphabetically', () => {
+  it('groups go in their order — vegetables, fruits, bakery, animal, cereals, other; inside a group — alphabetically', () => {
     const milk = makeItem({ name: 'молоко', unit: 'л' });
     const cucumbers = makeItem({ name: 'огурцы' });
     const bread = makeItem({ name: 'хлеб', unit: 'шт' });
     const bananas = makeItem({ name: 'бананы' });
+    const rice = makeItem({ name: 'рис', unit: 'кг' });
     const sugar = makeItem({ name: 'сахар', unit: 'кг' });
 
-    expect(sortShopping([milk, bread, sugar, bananas, cucumbers])).toEqual([cucumbers, bananas, bread, milk, sugar]);
+    expect(sortShopping([milk, bread, rice, sugar, bananas, cucumbers])).toEqual([cucumbers, bananas, bread, milk, rice, sugar]);
     expect(sortShopping([])).toEqual([]);
   });
 
@@ -304,7 +305,7 @@ describe('sectionShopping', () => {
   }
 
   it('puts products into groups in display order, without empty groups; the order inside a group is kept', () => {
-    const entries = parseShopping('молоко - 5л\nогурцы - 1 кг\nхлеб - 1 шт\nбананы - 1 кг\nсахар - 1 кг').entries;
+    const entries = parseShopping('молоко - 5л\nогурцы - 1 кг\nхлеб - 1 шт\nбананы - 1 кг\nрис - 1 кг\nсахар - 1 кг').entries;
 
     const sections = sectionShopping(sortShopping(entries));
 
@@ -313,6 +314,7 @@ describe('sectionShopping', () => {
       ['fruits', 'Фрукты'],
       ['bakery', 'Хлебобулочные'],
       ['animal', 'Мясное (животного происхождения)'],
+      ['cereals', 'Каши и крупы'],
       ['other', 'Прочее'],
     ]);
     expect(outline(sections)).toEqual([
@@ -320,6 +322,7 @@ describe('sectionShopping', () => {
       'Фрукты:бананы',
       'Хлебобулочные:хлеб',
       'Мясное (животного происхождения):молоко',
+      'Каши и крупы:рис',
       'Прочее:сахар',
     ]);
   });
