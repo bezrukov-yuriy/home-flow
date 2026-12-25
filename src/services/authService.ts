@@ -40,7 +40,11 @@ export interface AuthService {
   signUp(email: string, password: string): Promise<SignUpResult>;
   /** Входит по email и паролю. */
   signIn(email: string, password: string): Promise<AuthResult>;
-  /** Выходит из аккаунта. */
+  /**
+   * Выходит из аккаунта. Сервер недоступен — сессия всё равно убирается из браузера: «Выйти» — решение
+   * пользователя, и автоматическое восстановление входа не должно его отменить. Отозвать сессию
+   * на сервере в этом случае нельзя — она остаётся действовать до истечения.
+   */
   signOut(): Promise<void>;
   /**
    * Отправляет письмо со ссылкой для сброса пароля. redirectTo — адрес страницы приложения,
@@ -137,7 +141,13 @@ export function createSupabaseAuthService(client: SupabaseClient): AuthService {
     },
 
     async signOut() {
-      await auth.signOut();
+      // Без сети SDK оставляет сессию в хранилище — иначе вход, восстановленный при следующем открытии,
+      // был бы потерян из-за неудачного запроса. Для выхода это не подходит: сессия убирается хотя бы
+      // из этого браузера (scope: 'local' — выход не зависит от сети), а сервер отзывает её, когда доступен.
+      const { error } = await auth.signOut();
+      if (error !== null) {
+        await auth.signOut({ scope: 'local' });
+      }
     },
 
     async resetPasswordForEmail(email, redirectTo) {

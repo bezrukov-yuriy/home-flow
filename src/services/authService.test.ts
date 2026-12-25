@@ -261,6 +261,26 @@ describe('createSupabaseAuthService', () => {
     const failingService = createSupabaseAuthService(failing.client);
     await failingService.signIn('alice@example.test', 'secret-1');
     await expect(failingService.signOut()).resolves.toBeUndefined();
+    // Сервер отказал — сессия всё равно убрана из браузера, чтобы вход не восстановился сам.
+    expect(await failingService.getSession()).toBeNull();
+  });
+
+  it('signOut(): no network — the session still leaves the browser; the second request is local', async () => {
+    const offline = stub({
+      '/auth/v1/token?grant_type=password': () => json(200, sessionOf(ALICE)),
+      '/auth/v1/logout': () => 'offline',
+    });
+    const service = createSupabaseAuthService(offline.client);
+    await service.signIn('alice@example.test', 'secret-1');
+    expect(await service.getSession()).toEqual(ALICE_PUBLIC);
+
+    await service.signOut();
+
+    expect(await service.getSession()).toBeNull();
+    expect(offline.requests.filter((request) => request.pathname === '/auth/v1/logout').map((request) => request.path)).toEqual([
+      '/auth/v1/logout?scope=global',
+      '/auth/v1/logout?scope=local',
+    ]);
   });
 
   it('resetPasswordForEmail(): posts the address and the return address of the application', async () => {

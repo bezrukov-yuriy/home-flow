@@ -730,6 +730,27 @@ describe('createCloudSyncApp', () => {
       expect(view.setAccount).toHaveBeenLastCalledWith(ALICE);
     });
 
+    it('a saved session restored by a token refresh after the start is signed in like a sign-in', async () => {
+      // Без сети при запуске getSession не вернул сохранённую сессию; SDK обновил токен, когда сеть появилась.
+      app.start();
+      await settle();
+      seed(LOCAL_DATA);
+
+      auth.emit({ type: 'token-refreshed', user: ALICE });
+      await settle();
+
+      expect(view.setAccount).toHaveBeenLastCalledWith(ALICE);
+      expect(fetchUserConfig).toHaveBeenCalledWith('user-alice');
+      expect(saveUserConfig).toHaveBeenCalledTimes(1);
+      statusIs('synced');
+
+      // Повторное обновление токена того же пользователя сеанс не открывает заново.
+      auth.emit({ type: 'token-refreshed', user: ALICE });
+      await settle();
+
+      expect(fetchUserConfig).toHaveBeenCalledTimes(1);
+    });
+
     it('a password-recovery event opens a session like a sign-in', async () => {
       app.start();
       await settle();

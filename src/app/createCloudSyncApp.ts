@@ -1,6 +1,6 @@
 import { resolveSyncConflict, syncErrorMessage } from '../domain/cloudSync';
 import { buildConfigObject, readConfigValues } from '../domain/config';
-import type { AuthUser, ServiceError, SyncStatus } from '../domain/types';
+import type { AuthEvent, AuthUser, ServiceError, SyncStatus } from '../domain/types';
 import type { AuthService } from '../services/authService';
 import type { Clock } from '../services/clock';
 import type { CloudConfigService } from '../services/cloudConfigService';
@@ -20,6 +20,9 @@ export const CLOUD_SYNC_MESSAGES = {
   /** Облако вернуло не конфигурацию этого приложения. */
   unreadable: 'Данные в облаке не читаются: данные браузера не изменены',
 } as const;
+
+/** События, с которых начинается сеанс: вход, восстановление пароля, поздно восстановленная сессия. */
+const OPEN_SESSION_EVENTS: ReadonlySet<AuthEvent['type']> = new Set(['signed-in', 'password-recovery', 'token-refreshed']);
 
 /** Зависимости для создания приложения облачной синхронизации. */
 export interface CloudSyncAppDependencies {
@@ -55,9 +58,11 @@ export interface CloudSyncApp {
  * вопрос пользователю и индикатор — CloudSyncView.
  *
  * После входа данные браузера сверяются с облаком (resolveSyncConflict): пустая сторона заполняется
- * данными непустой, при расхождении выбирает пользователь. Дальше каждая запись в хранилище по ключам
- * конфигурации запускает отложенное сохранение всего снимка данных. При выходе данные браузера
- * остаются — приложение продолжает работать с ними без аккаунта.
+ * данными непустой, при расхождении выбирает пользователь. Вход — событие входа или восстановленная
+ * после запуска сессия: без сети при старте она не восстановилась, а обновление токена SDK присылает,
+ * когда сеть появляется. Дальше каждая запись в хранилище по ключам конфигурации запускает отложенное
+ * сохранение всего снимка данных. При выходе данные браузера остаются — приложение продолжает работать
+ * с ними без аккаунта.
  */
 export function createCloudSyncApp(deps: CloudSyncAppDependencies): CloudSyncApp {
   let started = false;
@@ -225,13 +230,12 @@ export function createCloudSyncApp(deps: CloudSyncAppDependencies): CloudSyncApp
           signedOut();
           return;
         }
-        // token-refreshed: пользователь тот же, делать ничего не нужно.
-        // Повторное событие того же пользователя игнорируется: сеанс уже обрабатывается.
-        if (
-          (event.type === 'signed-in' || event.type === 'password-recovery') &&
-          event.user !== null &&
-          event.user.id !== user?.id
-        ) {
+        // Событие нового пользователя открывает сеанс. Обновление токена — тоже: событие приходит
+        // и тогда, когда сохранённая сессия восстановилась уже после запуска (без сети getSession при
+        // старте её не вернул) — это вход, без него синхронизация ждала бы перезагрузки страницы.
+        // Тот же пользователь (обновление токена в работающем сеансе, повторное событие) игнорируется:
+        // сеанс уже обрабатывается.
+        if (event.user !== null && event.user.id !== user?.id && OPEN_SESSION_EVENTS.has(event.type)) {
           void syncAfterSignIn(event.user);
         }
       });
