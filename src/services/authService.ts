@@ -9,7 +9,11 @@
  * Сессия — токен с сервера в localStorage (ключ задаёт main.ts): {token, expiresAt, user}.
  * Приложение читает её через getSession() без сети; срок продлевает сервер. Любой 401
  * от API — в том числе от запросов конфигурации, через invalidate() — удаляет сессию
- * и сообщает подписантам событие signed-out.
+ * и сообщает подписантам событие signed-out с reason 'rejected' («Выйти» — 'sign-out'):
+ * отвергнутую сервером сессию приложение предлагает ввести заново, выход по кнопке — нет.
+ *
+ * Фоновая проверка сохранённой сессии повторяется каждые SESSION_CHECK_RETRY_MS, пока сервер
+ * недоступен; повтор, на который сервер ответил успехом, сообщает о себе событием token-refreshed.
  */
 import type { AuthEvent, AuthUser, ServiceError, ServiceFailure, ServiceSuccess } from '../domain/types';
 import { REQUEST_TIMEOUT_MS, requestJson } from './http';
@@ -31,6 +35,13 @@ export type SignUpResult = SignUpSuccess | ServiceFailure;
 /** Результат входа, восстановления и смены пароля. */
 export type AuthResult = ServiceSuccess | ServiceFailure;
 
+/**
+ * Пауза между автоматическими повторами фоновой проверки сессии, пока сервер недоступен.
+ * Локальный сервер может быть выключен, когда открыта страница: проверка сохранённой сессии
+ * повторяется, пока он не ответит, — и тогда выясняется, действует ли ещё вход.
+ */
+export const SESSION_CHECK_RETRY_MS = 30_000;
+
 /** Сервис авторизации по email и паролю. */
 export interface AuthService {
   /** Текущий пользователь или null, если вход не выполнен. */
@@ -45,6 +56,7 @@ export interface AuthService {
    * Выходит из аккаунта. Сервер недоступен — сессия всё равно убирается из браузера: «Выйти» —
    * решение пользователя, и автоматическое восстановление входа не должно его отменять.
    * Отозвать сессию на сервере в этом случае нельзя — она остаётся действовать до истечения.
+   * Подписанты получают signed-out с reason 'sign-out'.
    */
   signOut(): Promise<void>;
   /**
@@ -93,10 +105,18 @@ export interface HttpAuthService extends AuthService {
   /** Токен текущей сессии или null — сессии нет или она истекла. */
   token(): string | null;
   /**
-   * Сервер отверг токен (401): сессия удаляется, подписанты получают signed-out.
-   * Без сессии ничего не происходит — повторные 401 не дают лишних событий.
+   * Сервер отверг токен (401): сессия удаляется, подписанты получают signed-out с reason
+   * 'rejected'. Без сессии ничего не происходит — повторные 401 не дают лишних событий.
    */
   invalidate(): void;
+}
+
+/**
+ * Сервер недоступен: ответа не было (нет сети, таймаут) или сервер ответил сбоем — 5xx,
+ * в том числе у прокси, который не связался с сервером.
+ */
+function serverUnavailable(result: HttpFailure): boolean {
+  return result.status === null || result.status >= 500;
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -205,7 +225,8 @@ function safeStorage(storage: SessionStorage): SessionStorage {
  * а первое событие (password-recovery) получает первый подписант — синхронно при подписке:
  * окно «Новый пароль» открывается при запуске. При первой подписке сессия из хранилища
  * проверяется на сервере в фоне: 200 уточняет срок, 401 удаляет сессию (событие signed-out),
- * нет сети — ничего не меняется.
+ * нет сети или сбой сервера — ничего не меняется, а проверка повторяется через
+ * SESSION_CHECK_RETRY_MS, пока сервер не ответит.
  */
 export function createHttpAuthService(options: HttpAuthServiceOptions): HttpAuthService {
   const fetchImpl = options.fetch ?? ((input, init) => globalThis.fetch(input, init));
@@ -215,6 +236,8 @@ export function createHttpAuthService(options: HttpAuthServiceOptions): HttpAuth
   const storage = safeStorage(options.storage ?? createBrowserSessionStorage());
   const listeners = new Set<(event: AuthEvent) => void>();
   let checked = false;
+  /** Отложенный повтор фоновой проверки — пока сервер недоступен. */
+  let retryTimer: ReturnType<typeof setTimeout> | null = null;
   /** Пользователь из ссылки восстановления — событие ждёт первого подписанта. */
   let recoveryUser: AuthUser | null = null;
 
@@ -266,12 +289,24 @@ export function createHttpAuthService(options: HttpAuthServiceOptions): HttpAuth
     return session === null ? null : session.token;
   }
 
+  /**
+   * Отменяет отложенный повтор проверки: сессия сменилась или исчезла — прежней цепочке
+   * продолжать нечего.
+   */
+  function cancelCheckRetry(): void {
+    if (retryTimer !== null) {
+      globalThis.clearTimeout(retryTimer);
+      retryTimer = null;
+    }
+  }
+
   function invalidate(): void {
     if (readSession() === null) {
       return;
     }
+    cancelCheckRetry();
     storage.removeItem(options.storageKey);
-    emit({ type: 'signed-out', user: null });
+    emit({ type: 'signed-out', user: null, reason: 'rejected' });
   }
 
   /** Неудача ответа сервера; 401 означает, что токена больше нет — сессия удаляется. */
@@ -300,28 +335,55 @@ export function createHttpAuthService(options: HttpAuthServiceOptions): HttpAuth
     if (session === null) {
       return { ok: false, error: { code: null, message: null, network: false } };
     }
+    // Новая сессия получена от ответившего сервера: повторы проверки прежней уже не нужны.
+    cancelCheckRetry();
     writeSession(session);
     emit({ type: 'signed-in', user: session.user });
     return { ok: true };
   }
 
-  /** Фоновая проверка сохранённой сессии: сервер уточняет срок или отвергает токен. */
-  function checkSession(): void {
+  /**
+   * Фоновая проверка сохранённой сессии: сервер уточняет срок или отвергает токен.
+   *
+   * Сервер недоступен — сессия остаётся как была, и проверка повторяется через
+   * SESSION_CHECK_RETRY_MS, пока он не ответит. Повторенный успех означает, что сервер снова
+   * на связи: подписанты получают token-refreshed, и ядро синхронизации возобновляет сверку
+   * или сохранение, неудачные из-за недоступности сервера. Успех проверки при старте события
+   * не даёт: сверка данных и так начинается при запуске.
+   *
+   * retried — проверка повторена после недоступности сервера.
+   */
+  function checkSession(retried: boolean): void {
     const session = currentSession();
     if (session === null) {
       return;
     }
     void requestJson<unknown>(fetchImpl, endpoint('session'), { token: session.token, timeoutMs }).then((result) => {
+      // Пока шёл запрос, сессия могла смениться (вход, восстановление пароля) или исчезнуть (выход):
+      // ответ относится к прежнему токену и ни на что не влияет.
+      if (currentSession()?.token !== session.token) {
+        return;
+      }
       if (!result.ok) {
-        // Сеть или сбой — сессия остаётся как была; решит следующий запрос.
+        // 401 — токена больше нет: сессия удаляется, подписанты получают signed-out.
         if (result.status === 401) {
           invalidate();
+        } else if (serverUnavailable(result)) {
+          retryTimer = globalThis.setTimeout(() => {
+            retryTimer = null;
+            checkSession(true);
+          }, SESSION_CHECK_RETRY_MS);
         }
+        // Прочий отказ (4xx) — не недоступность: сессия остаётся как была, решит следующий запрос.
         return;
       }
       const check = readSessionCheck(result.body);
-      if (check !== null) {
-        writeSession({ token: session.token, expiresAt: check.expiresAt, user: check.user });
+      if (check === null) {
+        return;
+      }
+      writeSession({ token: session.token, expiresAt: check.expiresAt, user: check.user });
+      if (retried) {
+        emit({ type: 'token-refreshed', user: check.user });
       }
     });
   }
@@ -349,7 +411,7 @@ export function createHttpAuthService(options: HttpAuthServiceOptions): HttpAuth
       }
       if (!checked) {
         checked = true;
-        checkSession();
+        checkSession(false);
       }
       return () => {
         listeners.delete(listener);
@@ -370,8 +432,10 @@ export function createHttpAuthService(options: HttpAuthServiceOptions): HttpAuth
       if (session === null) {
         return;
       }
+      // Проверять прежнюю сессию больше нечего; отложенный ответ о ней ничего не восстановит.
+      cancelCheckRetry();
       storage.removeItem(options.storageKey);
-      emit({ type: 'signed-out', user: null });
+      emit({ type: 'signed-out', user: null, reason: 'sign-out' });
       try {
         await requestJson<unknown>(fetchImpl, endpoint('logout'), { method: 'POST', token: session.token, timeoutMs });
       } catch {

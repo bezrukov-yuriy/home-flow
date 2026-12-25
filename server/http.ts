@@ -25,7 +25,8 @@ export type ApiErrorCode =
   | 'invalid_credentials'
   | 'invalid_token'
   | 'invalid_redirect_to'
-  | 'forbidden';
+  | 'forbidden'
+  | 'local_only';
 
 interface ApiErrorSpec {
   readonly status: number;
@@ -41,6 +42,7 @@ const SPECS: Readonly<Record<ApiErrorCode, ApiErrorSpec>> = {
   invalid_token: { status: 401, message: 'Invalid or expired session token' },
   invalid_redirect_to: { status: 400, message: 'Redirect URL is not allowed' },
   forbidden: { status: 403, message: 'Access to the resource is forbidden' },
+  local_only: { status: 403, message: 'Available only on the computer the server runs on' },
   invalid_json: { status: 400, message: 'Request body is not valid JSON' },
   invalid_body: { status: 400, message: 'Request body is invalid' },
   bad_request: { status: 400, message: 'Bad request' },

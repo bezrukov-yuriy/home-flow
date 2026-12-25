@@ -475,13 +475,81 @@ describe('createAuthView', () => {
       expect(document.activeElement).toBe(element('auth-password', HTMLInputElement));
     });
 
+    it('password saved: the window stays open without the fields and the button — only the message', () => {
+      view.open('new-password');
+      element('auth-password', HTMLInputElement).value = 'new-secret-1';
+
+      view.open('password-saved');
+      view.setFormMessage({ kind: 'info', text: 'Новый пароль сохранён.' });
+
+      expect(view.isOpen()).toBe(true);
+      expect(dialog.open).toBe(true);
+      expect(view.mode()).toBe('password-saved');
+      expect(field('auth-title').textContent).toBe('Новый пароль');
+      expect(field('auth-intro').textContent).toBe('');
+      // Сообщение — элемент формы: форма остаётся, а её поля и кнопка скрыты.
+      expect(field('auth-form').hidden).toBe(false);
+      expect(field('auth-email-field').hidden).toBe(true);
+      expect(field('auth-password-field').hidden).toBe(true);
+      expect(field('auth-submit').hidden).toBe(true);
+      expect(field('auth-conflict').hidden).toBe(true);
+      expect(field('auth-links').hidden).toBe(true);
+      expect(field('auth-message').hidden).toBe(false);
+      expect(field('auth-message').className).toBe('auth-message auth-message-info');
+      // Введённый пароль не остаётся в скрытом поле.
+      expect(element('auth-password', HTMLInputElement).value).toBe('');
+      // Поле ушло — фокус не теряется: он на кнопке закрытия.
+      expect(document.activeElement).toBe(element('auth-close', HTMLButtonElement));
+      expect(field('auth-loading').hidden).toBe(true);
+      expect(dialog.getAttribute('aria-busy')).toBe('false');
+    });
+
+    it('password saved: there is nothing to submit, and the user closes the window', () => {
+      const listener = vi.fn<(input: AuthInput) => void>();
+      view.onSubmit(listener);
+      view.open('password-saved');
+
+      submitForm();
+
+      expect(listener).not.toHaveBeenCalled();
+      expect(element('auth-submit', HTMLButtonElement).disabled).toBe(false);
+
+      element('auth-close', HTMLButtonElement).click();
+
+      expect(view.isOpen()).toBe(false);
+    });
+
+    it('a form mode after the saved password shows the fields and the button again', () => {
+      view.open('password-saved');
+      view.setFormMessage({ kind: 'info', text: 'Новый пароль сохранён.' });
+
+      view.open('signin');
+
+      expect(view.mode()).toBe('signin');
+      expect(field('auth-form').hidden).toBe(false);
+      expect(field('auth-email-field').hidden).toBe(false);
+      expect(field('auth-password-field').hidden).toBe(false);
+      expect(field('auth-submit').hidden).toBe(false);
+      expect(field('auth-message').hidden).toBe(true);
+      expect(field('auth-conflict').hidden).toBe(true);
+    });
+
     it('every mode has a title, and the form modes are exactly those with fields', () => {
       const modes = Object.keys(AUTH_MODES);
-      expect(modes.sort()).toEqual(['conflict', 'new-password', 'reset', 'signin', 'signup']);
+      expect(modes.sort()).toEqual(['conflict', 'new-password', 'password-saved', 'reset', 'signin', 'signup']);
       for (const [mode, spec] of Object.entries(AUTH_MODES)) {
         expect(spec.title.length, mode).toBeGreaterThan(0);
         expect(spec.email || spec.password !== null, mode).toBe(spec.form !== null);
       }
+      // Итог смены пароля — окно без полей, без кнопки и без ссылок: только сообщение приложения.
+      expect(AUTH_MODES['password-saved']).toEqual({
+        title: 'Новый пароль',
+        intro: '',
+        form: null,
+        email: false,
+        password: null,
+        links: [],
+      });
     });
 
     it('links switch the mode inside the open window', () => {

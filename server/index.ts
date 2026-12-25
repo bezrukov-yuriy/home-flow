@@ -9,6 +9,7 @@ import { createApp, NO_BUILD_MESSAGE } from './app.ts';
 import { readServerConfig } from './config.ts';
 import type { ServerConfig } from './config.ts';
 import { openDatabase } from './db.ts';
+import { isLocalHostName } from './outbox.ts';
 
 /** Очистка просроченных сессий и токенов восстановления: при запуске и раз в час. */
 const CLEANUP_INTERVAL_MS = 60 * 60 * 1000;
@@ -25,9 +26,17 @@ function codeOf(error: unknown): unknown {
   return typeof error === 'object' && error !== null && 'code' in error ? error.code : undefined;
 }
 
-/** Адрес, который печатается при старте: для всех интерфейсов — localhost этого компьютера. */
+/** Хост в напечатанном адресе: для всех интерфейсов — localhost этого компьютера; IPv6 — в скобках. */
+function displayHost(config: ServerConfig): string {
+  if (config.host === '0.0.0.0') {
+    return 'localhost';
+  }
+  return config.host.includes(':') ? `[${config.host}]` : config.host;
+}
+
+/** Адрес, который печатается при старте. */
 function displayUrl(config: ServerConfig): string {
-  return `http://${config.host === '0.0.0.0' ? 'localhost' : config.host}:${config.port}/`;
+  return `http://${displayHost(config)}:${config.port}`;
 }
 
 function main(): void {
@@ -65,11 +74,16 @@ function main(): void {
   const server = app.listen(config.port, config.host);
   // Сообщение о старте — только когда сервер действительно слушает: ошибка порта приходит отдельно.
   server.on('listening', () => {
-    console.log(`Сервер «Режим дня»: ${displayUrl(config)}`);
+    console.log(`Сервер «Режим дня»: ${displayUrl(config)}/`);
     if (config.host === '0.0.0.0') {
       console.log('Доступ из локальной сети: по адресу этого компьютера в сети (для доступа извне используйте туннель).');
     }
     console.log(`Данные: ${config.dataDir} (база home-flow.db, ссылки восстановления — в outbox/)`);
+    // Страница «почтового ящика» открывается только по локальному имени: сервер, привязанный
+    // к адресу в сети, на неё не отвечает — тогда адрес и не печатается.
+    if (isLocalHostName(displayHost(config))) {
+      console.log(`Ссылки восстановления пароля (только с этого компьютера): ${displayUrl(config)}/api/outbox`);
+    }
   });
 
   let closing = false;

@@ -1,6 +1,6 @@
 /**
  * Представление аккаунта: кнопка аккаунта с меню и индикатор синхронизации в верхней строке,
- * окно (вход, регистрация, восстановление пароля, новый пароль, вопрос о данных).
+ * окно (вход, регистрация, восстановление пароля, новый пароль и его сохранение, вопрос о данных).
  *
  * Кнопка аккаунта открывает меню — всплывающий блок с действиями: «Войти» (без входа),
  * «Повторить» (при ошибке синхронизации), «Настроить вкладки» и «Выйти» (после входа).
@@ -16,7 +16,7 @@ import type { CloudSyncView, SyncChoice } from './cloudSyncView';
 import { createPopup } from './popup';
 
 /** Режим окна аккаунта. */
-export type AuthMode = 'signin' | 'signup' | 'reset' | 'new-password' | 'conflict';
+export type AuthMode = 'signin' | 'signup' | 'reset' | 'new-password' | 'password-saved' | 'conflict';
 
 /** Режимы с формой: их данные приложение отправляет в AuthService. */
 export type AuthFormMode = 'signin' | 'signup' | 'reset' | 'new-password';
@@ -46,7 +46,10 @@ export interface AuthModeSpec {
   readonly title: string;
   /** Пояснение под заголовком; пустая строка — без пояснения. */
   readonly intro: string;
-  /** Режим формы; null — форма скрыта (показан вопрос о данных). */
+  /**
+   * Режим формы; null — формы нет: показан вопрос о данных либо итог действия — тогда в форме
+   * остаётся одно сообщение, без полей и кнопки.
+   */
   readonly form: AuthFormMode | null;
   readonly email: boolean;
   readonly password: PasswordSpec | null;
@@ -105,6 +108,15 @@ export const AUTH_MODES: Readonly<Record<AuthMode, AuthModeSpec>> = {
     form: 'new-password',
     email: false,
     password: { label: 'Новый пароль', autocomplete: 'new-password', hint: 'Минимум 6 символов' },
+    links: [],
+  },
+  // Итог смены пароля: поле и кнопка не нужны, в окне остаётся сообщение приложения о сохранении.
+  'password-saved': {
+    title: 'Новый пароль',
+    intro: '',
+    form: null,
+    email: false,
+    password: null,
     links: [],
   },
   conflict: {
@@ -320,10 +332,13 @@ export function createAuthView(elements: AuthViewElements): AuthView {
     dialog.dataset['mode'] = next;
     title.textContent = spec.title;
     intro.textContent = spec.intro;
-    form.hidden = spec.form === null;
+    // Форма уступает место только вопросу о данных. В режиме итога (пароль сохранён) она остаётся:
+    // сообщение — её элемент, а полей и кнопки в ней нет.
+    form.hidden = next === 'conflict';
     conflict.hidden = next !== 'conflict';
     emailField.hidden = !spec.email;
     passwordField.hidden = spec.password === null;
+    submit.hidden = spec.form === null;
 
     if (spec.form !== null) {
       submit.textContent = AUTH_SUBMIT_LABELS[spec.form];
@@ -354,7 +369,10 @@ export function createAuthView(elements: AuthViewElements): AuthView {
     setFormMessage(null);
   }
 
-  /** Куда переходит фокус при открытии: первое видимое поле, иначе первая кнопка. */
+  /**
+   * Куда переходит фокус при открытии: первое видимое поле, иначе первая кнопка режима —
+   * выбора данных или закрытия (поле и кнопка отправки скрыты — фокус не должен теряться).
+   */
   function focusFirst(): void {
     if (!emailField.hidden) {
       emailInput.focus();

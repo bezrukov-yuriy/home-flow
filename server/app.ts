@@ -1,9 +1,10 @@
 /**
  * Приложение Express — один сервер для страницы и API на порту 4173.
  *
- * Порядок: /api (JSON-тела до 1 МБ, маршруты авторизации и конфигурации, неизвестный
- * адрес — 404 JSON) → статика dist/ (нет сборки — 503 с подсказкой) → 404 текстом →
- * единый обработчик ошибок: JSON для /api, текст для остального, стек — только в журнал.
+ * Порядок: /api (JSON-тела до 1 МБ; страница «почтового ящика» /api/outbox — только
+ * с этого компьютера; маршруты авторизации и конфигурации; неизвестный адрес — 404 JSON)
+ * → статика dist/ (нет сборки — 503 с подсказкой) → 404 текстом → единый обработчик
+ * ошибок: JSON для /api, текст для остального, стек — только в журнал.
  * Зависимости передаются извне, поэтому тесты поднимают приложение с временной базой
  * и сборкой, а вход (index.ts) — с настоящими.
  */
@@ -14,6 +15,7 @@ import type { Database } from './db.ts';
 import { ApiError, sendApiError } from './http.ts';
 import type { ApiErrorCode } from './http.ts';
 import { createMailbox } from './mailbox.ts';
+import { createOutboxPage } from './outbox.ts';
 import { createRateLimiter } from './rateLimit.ts';
 import { createAuthRouter } from './routes/auth.ts';
 import { createConfigRouter } from './routes/config.ts';
@@ -85,6 +87,8 @@ export function createApp(deps: AppDependencies): Express {
   });
 
   const api = express.Router();
+  // Адрес под /api service worker приложения не кэширует — токены в странице не попадут в его кэш.
+  api.get('/outbox', createOutboxPage({ outboxDir: deps.outboxDir, recoveryTtlMs: deps.recoveryTtlMs, now }));
   api.use('/auth', auth);
   api.use(createConfigRouter({ db: deps.db, now }));
   api.use((_req: Request, res: Response) => {

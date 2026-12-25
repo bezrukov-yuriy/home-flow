@@ -722,6 +722,106 @@ describe('ограничение попыток', () => {
   });
 });
 
+describe('страница «почтового ящика»', () => {
+  it('GET /api/outbox from this computer: the letters as a page that is never cached', async () => {
+    const server = await startServer();
+    await signUp(server);
+    const { link: first } = await recover(server);
+    const { link: second } = await recover(server);
+
+    const reply = await call(server, 'GET', '/api/outbox');
+
+    expect(reply.status).toBe(200);
+    expect(reply.headers.get('Content-Type')).toContain('text/html');
+    expect(reply.headers.get('Cache-Control')).toBe('no-store');
+    // Валидатора кэша нет: страница с токенами не проверяется условным запросом.
+    expect(reply.headers.get('ETag')).toBeNull();
+    expect(reply.headers.get('Content-Length')).toBe(String(Buffer.byteLength(reply.text)));
+    expect(reply.headers.get('Content-Security-Policy')).toBe("default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'");
+    expect(reply.headers.get('X-Content-Type-Options')).toBe('nosniff');
+    // Письма — в странице текстом, свежие сверху; ссылки не кликабельны.
+    expect(reply.text).toContain('alice@example.test');
+    expect(reply.text.indexOf(second)).toBeGreaterThan(0);
+    expect(reply.text.indexOf(second)).toBeLessThan(reply.text.indexOf(first));
+    expect(reply.text).not.toContain('<a ');
+    expect(reply.text).not.toContain('<script');
+    expect(reply.text).toContain('Срок до');
+  });
+
+  it('before the first letter the page says there are none', async () => {
+    const server = await startServer();
+
+    const reply = await call(server, 'GET', '/api/outbox');
+
+    expect(reply.status).toBe(200);
+    expect(reply.text).toContain('Писем пока нет');
+  });
+
+  it('the email and the link are escaped in the page', async () => {
+    const server = await startServer();
+    await signUp(server, '<b>@example.test');
+    await recover(server, '<b>@example.test');
+
+    const reply = await call(server, 'GET', '/api/outbox');
+
+    expect(reply.status).toBe(200);
+    expect(reply.text).not.toContain('<b>@example.test');
+    expect(reply.text).toContain('&lt;b&gt;@example.test');
+  });
+
+  it('the letter stops being current an hour later: the page says the term is over', async () => {
+    const server = await startServer();
+    await signUp(server);
+    await recover(server);
+
+    const fresh = await call(server, 'GET', '/api/outbox');
+    server.advance(RECOVERY_TTL_MS);
+    const later = await call(server, 'GET', '/api/outbox');
+
+    expect(fresh.text).toContain('class="letter"');
+    expect(later.text).toContain('class="letter expired"');
+    expect(later.text).toContain('Срок вышел');
+  });
+
+  it('through a tunnel, with a foreign Host or from the network → 403 local_only, nothing about the letters', async () => {
+    const server = await startServer();
+    await signUp(server);
+    const { link } = await recover(server);
+    const port = new URL(server.origin).port;
+
+    const denied = (reply: Reply): void => {
+      expect(reply.status).toBe(403);
+      expect(reply.headers.get('Content-Type')).toContain('application/json');
+      expect(reply.body).toEqual({ code: 'local_only', message: expect.any(String) });
+      expect(reply.text).not.toContain('alice@example.test');
+      expect(reply.text).not.toContain(link);
+    };
+
+    // Туннель: соединение с loopback и локальный Host, но прокси оставил свой заголовок.
+    for (const name of ['X-Forwarded-Host', 'X-Forwarded-For', 'Forwarded']) {
+      denied(await rawCall(server, 'GET', '/api/outbox', { [name]: 'for=192.168.1.5;host=amber-0478.a.tuna.free' }));
+    }
+    // Чужое имя, указывающее на 127.0.0.1 (подмена DNS), и адрес в сети.
+    for (const host of ['amber-0478.a.tuna.free', `192.168.1.5:${port}`, 'localhost.evil.example']) {
+      denied(await rawCall(server, 'GET', '/api/outbox', { Host: host }));
+    }
+
+    // С этого компьютера открывается и по localhost, и по 127.0.0.1 (fetch выше ходит именно так).
+    const byName = await rawCall(server, 'GET', '/api/outbox', { Host: `localhost:${port}` });
+    expect(byName.status).toBe(200);
+    expect(byName.text).toContain('alice@example.test');
+  });
+
+  it('the page does not exist outside /api and does not shadow the unknown-path answer', async () => {
+    const server = await startServer();
+
+    expect((await call(server, 'GET', '/outbox')).status).toBe(404);
+    const reply = await call(server, 'GET', '/api/outbox/unknown');
+    expect(reply.status).toBe(404);
+    expect(reply.body).toEqual({ code: 'not_found', message: expect.any(String) });
+  });
+});
+
 describe('статика', () => {
   it('files of dist/ are served with the right content type', async () => {
     const server = await startServer();

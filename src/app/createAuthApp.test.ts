@@ -414,15 +414,83 @@ describe('createAuthApp', () => {
       expect(element('account-email', HTMLElement).textContent).toBe('alice@example.test');
     });
 
-    it('a new password is sent and the success is reported', async () => {
+    it('a new password is sent; the window stays with the only message that it is saved', async () => {
       auth.emit({ type: 'password-recovery', user: ALICE });
       element('auth-password', HTMLInputElement).value = 'new-secret-1';
 
       await submitForm();
 
       expect(auth.updatePassword).toHaveBeenCalledWith('new-secret-1');
-      expect(message().text).toBe(AUTH_APP_MESSAGES.passwordSaved);
+      expect(message()).toEqual({ hidden: false, text: AUTH_APP_MESSAGES.passwordSaved, kind: 'auth-message auth-message-info' });
+      // Поля и кнопки в окне больше нет — одно сообщение; закрывает окно пользователь.
       expect(view.isOpen()).toBe(true);
+      expect(view.mode()).toBe('password-saved');
+      expect(element('auth-password-field', HTMLElement).hidden).toBe(true);
+      expect(element('auth-submit', HTMLButtonElement).hidden).toBe(true);
+      expect(element('auth-password', HTMLInputElement).value).toBe('');
+      expect(element('auth-loading', HTMLElement).hidden).toBe(true);
+    });
+
+    it('a failure keeps the field for another try; the repeated submit saves the password', async () => {
+      auth.emit({ type: 'password-recovery', user: ALICE });
+      element('auth-password', HTMLInputElement).value = 'new-secret-1';
+      auth.updatePassword.mockResolvedValueOnce(failure('invalid_token', null));
+
+      await submitForm();
+
+      expect(view.mode()).toBe('new-password');
+      expect(message().kind).toBe('auth-message auth-message-warning');
+      expect(element('auth-password-field', HTMLElement).hidden).toBe(false);
+      expect(element('auth-submit', HTMLButtonElement).hidden).toBe(false);
+      expect(element('auth-submit', HTMLButtonElement).disabled).toBe(false);
+
+      element('auth-password', HTMLInputElement).value = 'new-secret-2';
+
+      await submitForm();
+
+      expect(auth.updatePassword).toHaveBeenLastCalledWith('new-secret-2');
+      expect(message().text).toBe(AUTH_APP_MESSAGES.passwordSaved);
+      expect(view.mode()).toBe('password-saved');
+      expect(element('auth-password-field', HTMLElement).hidden).toBe(true);
+    });
+
+    it('the window closed before the answer stays closed', async () => {
+      const pending = deferred<AuthResult>();
+      auth.updatePassword.mockReturnValueOnce(pending.promise);
+      auth.emit({ type: 'password-recovery', user: ALICE });
+      element('auth-password', HTMLInputElement).value = 'new-secret-1';
+      element('auth-form', HTMLFormElement).requestSubmit();
+      await settle();
+      expect(element('auth-loading', HTMLElement).hidden).toBe(false);
+
+      element('auth-close', HTMLButtonElement).click();
+
+      pending.resolve({ ok: true });
+      await settle();
+
+      expect(auth.updatePassword).toHaveBeenCalledWith('new-secret-1');
+      expect(view.isOpen()).toBe(false);
+      // Сообщение о сохранении не ждёт в следующем открытом окне.
+      view.open('signin');
+      expect(view.mode()).toBe('signin');
+      expect(message().hidden).toBe(true);
+    });
+
+    it('the window switched to another mode before the answer is not switched to the result', async () => {
+      const pending = deferred<AuthResult>();
+      auth.updatePassword.mockReturnValueOnce(pending.promise);
+      auth.emit({ type: 'password-recovery', user: ALICE });
+      element('auth-password', HTMLInputElement).value = 'new-secret-1';
+      element('auth-form', HTMLFormElement).requestSubmit();
+      await settle();
+
+      view.open('signin');
+      pending.resolve({ ok: true });
+      await settle();
+
+      expect(view.mode()).toBe('signin');
+      expect(element('auth-password-field', HTMLElement).hidden).toBe(false);
+      expect(element('auth-submit', HTMLButtonElement).hidden).toBe(false);
     });
 
     it('a short new password is caught before any request', async () => {
@@ -439,6 +507,66 @@ describe('createAuthApp', () => {
       auth.emit({ type: 'password-recovery', user: ALICE });
       auth.emit({ type: 'signed-out', user: null });
 
+      expect(element('account-email', HTMLElement).textContent).toBe('Войти');
+    });
+  });
+
+  describe('a session rejected by the server', () => {
+    beforeEach(async () => {
+      app.start();
+      await settle();
+      auth.emit({ type: 'signed-in', user: ALICE });
+    });
+
+    it('opens the sign-in window with an explanation: the entrance has to be performed again', () => {
+      auth.emit({ type: 'signed-out', user: null, reason: 'rejected' });
+
+      expect(element('account-email', HTMLElement).textContent).toBe('Войти');
+      expect(element('account-status', HTMLElement).hidden).toBe(true);
+      expect(view.isOpen()).toBe(true);
+      expect(view.mode()).toBe('signin');
+      expect(message()).toEqual({
+        hidden: false,
+        text: AUTH_APP_MESSAGES.sessionRejected,
+        kind: 'auth-message auth-message-info',
+      });
+      expect(element('auth-email-field', HTMLElement).hidden).toBe(false);
+      expect(element('auth-password-field', HTMLElement).hidden).toBe(false);
+      expect(element('auth-submit', HTMLButtonElement).hidden).toBe(false);
+    });
+
+    it('replaces the open window of another mode and takes the focus to the address field', () => {
+      view.open('reset');
+      element('auth-password', HTMLInputElement).value = 'secret-1';
+
+      auth.emit({ type: 'signed-out', user: null, reason: 'rejected' });
+
+      expect(view.mode()).toBe('signin');
+      expect(element('auth-password', HTMLInputElement).value).toBe('');
+      expect(message().text).toBe(AUTH_APP_MESSAGES.sessionRejected);
+      expect(document.activeElement).toBe(element('auth-email', HTMLInputElement));
+    });
+
+    it('«Выйти» opens nothing: the user decided to leave', () => {
+      auth.emit({ type: 'signed-out', user: null, reason: 'sign-out' });
+
+      expect(view.isOpen()).toBe(false);
+      expect(element('account-email', HTMLElement).textContent).toBe('Войти');
+    });
+
+    it('a rejected session after a restored one: the answer of getSession does not bring the account back', async () => {
+      // Сессия из хранилища ещё восстанавливается, когда сервер уже отвергла её.
+      const session = deferred<AuthUser | null>();
+      auth.getSession.mockReturnValue(session.promise);
+      app.stop();
+      app.start();
+      auth.emit({ type: 'signed-out', user: null, reason: 'rejected' });
+
+      session.resolve(null);
+      await settle();
+
+      expect(view.isOpen()).toBe(true);
+      expect(view.mode()).toBe('signin');
       expect(element('account-email', HTMLElement).textContent).toBe('Войти');
     });
   });

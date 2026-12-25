@@ -727,7 +727,74 @@ describe('createCloudSyncApp', () => {
       await settle();
 
       expect(fetchUserConfig).toHaveBeenCalledTimes(1);
+      expect(saveUserConfig).not.toHaveBeenCalled();
       expect(view.setAccount).toHaveBeenLastCalledWith(ALICE);
+    });
+
+    it('the server answered the delayed session check: a reconciliation that failed without the server starts again', async () => {
+      auth.session = ALICE;
+      seed(LOCAL_DATA);
+      fetchUserConfig.mockResolvedValueOnce(fetchFails(true));
+
+      app.start();
+      await settle();
+
+      // Сервера не было: сверка не удалась, данные браузера не тронуты.
+      statusIs('offline');
+      expect(fetchUserConfig).toHaveBeenCalledTimes(1);
+      expect(saveUserConfig).not.toHaveBeenCalled();
+
+      // Сервер снова на связи: сервис авторизации прислал обновление токена того же пользователя.
+      auth.emit({ type: 'token-refreshed', user: ALICE });
+      await settle();
+
+      expect(fetchUserConfig).toHaveBeenCalledTimes(2);
+      expect(view.setError).toHaveBeenLastCalledWith(null);
+      statusIs('synced');
+    });
+
+    it('the server answered the delayed session check: a save that failed without the server is sent again', async () => {
+      fetchUserConfig.mockResolvedValue(fetchOk(cloudRecord(LOCAL_DATA)));
+      await startSignedIn();
+      saveUserConfig.mockResolvedValueOnce(saveFails(true));
+
+      userWrites('todo-list', OTHER_TODOS);
+      ticker.fire();
+      await settle();
+
+      statusIs('offline');
+      expect(saveUserConfig).toHaveBeenCalledTimes(1);
+
+      auth.emit({ type: 'token-refreshed', user: ALICE });
+      await settle();
+
+      expect(saveUserConfig).toHaveBeenCalledTimes(2);
+      expect(lastSaved()?.data['todo-list']).toEqual(JSON.parse(OTHER_TODOS));
+      statusIs('synced');
+      expect(view.setError).toHaveBeenLastCalledWith(null);
+    });
+
+    it('the server answered the delayed session check while a save is in flight: no second request', async () => {
+      fetchUserConfig.mockResolvedValue(fetchOk(cloudRecord(LOCAL_DATA)));
+      await startSignedIn();
+      const pending = deferred<SaveResult>();
+      saveUserConfig.mockReturnValueOnce(pending.promise);
+
+      userWrites('todo-list', OTHER_TODOS);
+      ticker.fire();
+      await settle();
+      expect(saveUserConfig).toHaveBeenCalledTimes(1);
+
+      auth.emit({ type: 'token-refreshed', user: ALICE });
+      await settle();
+
+      expect(saveUserConfig).toHaveBeenCalledTimes(1);
+
+      pending.resolve({ ok: true });
+      await settle();
+
+      statusIs('synced');
+      expect(saveUserConfig).toHaveBeenCalledTimes(1);
     });
 
     it('a saved session restored by a token refresh after the start is signed in like a sign-in', async () => {

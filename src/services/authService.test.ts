@@ -1,10 +1,10 @@
 // @vitest-environment node
 // Реализация на requestJson с подменённым fetch: запросы перехватываются, ответы сервера
 // задаёт тест, сеть не используется. Хранилище сессии — Map с методами localStorage.
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Mock } from 'vitest';
 import type { AuthEvent, ServiceError, ServiceFailure, ServiceSuccess } from '../domain/types';
-import { createHttpAuthService } from './authService';
+import { createHttpAuthService, SESSION_CHECK_RETRY_MS } from './authService';
 import type { HttpAuthService, SessionStorage } from './authService';
 import type { RecoveryParameters } from './recoveryLink';
 
@@ -52,7 +52,8 @@ interface StubRequest {
   readonly authorization: string | null;
 }
 
-type Answer = Response | 'offline';
+/** Ответ по пути запроса; 'offline' — сеть недоступна; обещание — сервер задерживает ответ. */
+type Answer = Response | 'offline' | Promise<Response>;
 
 /** Ответ по пути запроса; 'offline' — сеть недоступна. */
 type Routes = Readonly<Record<string, () => Answer>>;
@@ -76,6 +77,25 @@ interface StubOptions {
   /** Параметры восстановления, найденные в адресе страницы при создании сервиса. */
   readonly recovery?: RecoveryParameters;
   readonly now?: () => Date;
+}
+
+interface Deferred<T> {
+  readonly promise: Promise<T>;
+  resolve(value: T): void;
+}
+
+/** Промис, который разрешает тест: ответ сервера задерживается. */
+function deferred<T>(): Deferred<T> {
+  const holder: { resolve?: (value: T) => void } = {};
+  const promise = new Promise<T>((resolve) => {
+    holder.resolve = resolve;
+  });
+  return {
+    promise,
+    resolve(value) {
+      holder.resolve?.(value);
+    },
+  };
 }
 
 interface Stub {
@@ -105,7 +125,7 @@ function createStub(routes: Routes, options: StubOptions = {}): Stub {
     if (handler === undefined) {
       throw new Error(`нет заглушки для ${stubbed.method} ${stubbed.url}`);
     }
-    const response = handler();
+    const response = await handler();
     if (response === 'offline') {
       throw new TypeError('Failed to fetch');
     }
@@ -128,6 +148,11 @@ function settle(): Promise<void> {
   return new Promise((resolve) => {
     globalThis.setTimeout(resolve, 0);
   });
+}
+
+/** С фейковыми часами: продвигает время и даёт завершиться запросу, начатому по таймеру. */
+async function advance(ms: number): Promise<void> {
+  await vi.advanceTimersByTimeAsync(ms);
 }
 
 /** Сессия, записанная сервисом в хранилище. */
@@ -271,7 +296,7 @@ describe('createHttpAuthService', () => {
     await settle();
     expect(events).toEqual([
       { type: 'signed-in', user: ALICE },
-      { type: 'signed-out', user: null },
+      { type: 'signed-out', user: null, reason: 'sign-out' },
     ]);
   });
 
@@ -375,7 +400,7 @@ describe('createHttpAuthService', () => {
     expect(await service.getSession()).toBeNull();
     expect(events).toEqual([
       { type: 'signed-in', user: ALICE },
-      { type: 'signed-out', user: null },
+      { type: 'signed-out', user: null, reason: 'rejected' },
     ]);
   });
 
@@ -425,23 +450,205 @@ describe('createHttpAuthService', () => {
 
     expect(stored.has(KEY)).toBe(false);
     expect(await service.getSession()).toBeNull();
-    expect(events).toEqual([{ type: 'signed-out', user: null }]);
-    expect(late).toEqual([{ type: 'signed-out', user: null }]);
+    expect(events).toEqual([{ type: 'signed-out', user: null, reason: 'rejected' }]);
+    expect(late).toEqual([{ type: 'signed-out', user: null, reason: 'rejected' }]);
   });
 
-  it('onAuthStateChange(): no network at the background check → the session stays, no events', async () => {
-    const { service, stored } = createStub({ [SESSION_URL]: () => 'offline' });
-    const session = JSON.stringify({ token: TOKEN, expiresAt: SESSION_EXPIRY, user: ALICE });
-    stored.set(KEY, session);
-    const events: AuthEvent[] = [];
-    service.onAuthStateChange((event) => {
-      events.push(event);
+  describe('the server is unavailable at the background check', () => {
+    /** Сессия, сохранённая до запуска, — вход был выполнен раньше. */
+    function storeSession(): string {
+      return JSON.stringify({ token: TOKEN, expiresAt: SESSION_EXPIRY, user: ALICE });
+    }
+
+    beforeEach(() => {
+      vi.useFakeTimers();
     });
 
-    await settle();
+    it('the repeat waits exactly 30 seconds', () => {
+      expect(SESSION_CHECK_RETRY_MS).toBe(30_000);
+    });
 
-    expect(stored.get(KEY)).toBe(session);
-    expect(events).toEqual([]);
+    it('no network: the session stays and the check is repeated until the server answers', async () => {
+      let online = false;
+      const { service, requests, stored } = createStub({ [SESSION_URL]: () => (online ? sessionCheck() : 'offline') });
+      stored.set(KEY, JSON.stringify({ token: TOKEN, expiresAt: new Date(NOW + 10 * DAY_MS).toISOString(), user: ALICE }));
+      const events: AuthEvent[] = [];
+      service.onAuthStateChange((event) => {
+        events.push(event);
+      });
+      await advance(0);
+
+      // Первая проверка неудачна: сессия не тронута, событий нет.
+      expect(requests).toHaveLength(1);
+      expect(events).toEqual([]);
+      expect(storedSession(stored).expiresAt).toBe(new Date(NOW + 10 * DAY_MS).toISOString());
+
+      // Повтор — ровно через 30 секунд, не раньше, и с тем же токеном.
+      await advance(SESSION_CHECK_RETRY_MS - 1);
+      expect(requests).toHaveLength(1);
+      await advance(1);
+      expect(requests).toHaveLength(2);
+      expect(requests[1]?.url).toBe(SESSION_URL);
+      expect(requests[1]?.authorization).toBe(`Bearer ${TOKEN}`);
+
+      // Сервер всё ещё недоступен — проверка повторяется дальше.
+      await advance(SESSION_CHECK_RETRY_MS);
+      expect(requests).toHaveLength(3);
+
+      // Сервер ответил: срок уточнён, подписанты узнали, что он снова на связи.
+      online = true;
+      await advance(SESSION_CHECK_RETRY_MS);
+      expect(requests).toHaveLength(4);
+      expect(storedSession(stored)).toEqual({ token: TOKEN, expiresAt: SESSION_EXPIRY, user: ALICE });
+      expect(events).toEqual([{ type: 'token-refreshed', user: ALICE }]);
+
+      // Проверка закончена: новых запросов нет.
+      await advance(SESSION_CHECK_RETRY_MS * 3);
+      expect(requests).toHaveLength(4);
+      expect(events).toHaveLength(1);
+    });
+
+    it('a server failure (5xx) is unavailability too; 401 after a repeat signs out once and stops', async () => {
+      let answer = (): Response => json(502, { code: 'bad_gateway', message: 'Bad gateway' });
+      const { service, requests, stored } = createStub({ [SESSION_URL]: () => answer() });
+      stored.set(KEY, storeSession());
+      const events: AuthEvent[] = [];
+      service.onAuthStateChange((event) => {
+        events.push(event);
+      });
+      await advance(0);
+      await advance(SESSION_CHECK_RETRY_MS);
+
+      // Два сбойных ответа — сессия на месте, событий нет.
+      expect(requests).toHaveLength(2);
+      expect(stored.get(KEY)).toBe(storeSession());
+      expect(events).toEqual([]);
+
+      // Сервер ответил 401: вход больше не действует.
+      answer = refused;
+      await advance(SESSION_CHECK_RETRY_MS);
+
+      expect(requests).toHaveLength(3);
+      expect(stored.has(KEY)).toBe(false);
+      expect(await service.getSession()).toBeNull();
+      expect(events).toEqual([{ type: 'signed-out', user: null, reason: 'rejected' }]);
+
+      // Сессии нет — повторять нечего.
+      await advance(SESSION_CHECK_RETRY_MS * 2);
+      expect(requests).toHaveLength(3);
+      expect(events).toHaveLength(1);
+    });
+
+    it('the first check that succeeded sends no event and is not repeated', async () => {
+      const { service, requests, stored } = createStub({});
+      stored.set(KEY, storeSession());
+      const events: AuthEvent[] = [];
+      service.onAuthStateChange((event) => {
+        events.push(event);
+      });
+      await advance(0);
+
+      expect(requests).toHaveLength(1);
+      expect(events).toEqual([]);
+
+      await advance(SESSION_CHECK_RETRY_MS * 2);
+
+      expect(requests).toHaveLength(1);
+    });
+
+    it('another refusal of the server (4xx) is not unavailability: no repeats, the session stays', async () => {
+      const { service, requests, stored } = createStub({
+        [SESSION_URL]: () => json(404, { code: 'not_found', message: 'Not found' }),
+      });
+      stored.set(KEY, storeSession());
+      const events: AuthEvent[] = [];
+      service.onAuthStateChange((event) => {
+        events.push(event);
+      });
+      await advance(0);
+
+      expect(requests).toHaveLength(1);
+      expect(stored.get(KEY)).toBe(storeSession());
+      expect(events).toEqual([]);
+
+      await advance(SESSION_CHECK_RETRY_MS * 2);
+
+      expect(requests).toHaveLength(1);
+    });
+
+    it('«Выйти» while the server is unavailable: the removed session is not checked again', async () => {
+      const { service, requests, stored } = createStub({ [SESSION_URL]: () => 'offline', [LOGOUT_URL]: () => 'offline' });
+      stored.set(KEY, storeSession());
+      service.onAuthStateChange(() => undefined);
+      await advance(0);
+      const checks = (): number => requests.filter((request) => request.url === SESSION_URL).length;
+      expect(checks()).toBe(1);
+
+      await service.signOut();
+      await advance(SESSION_CHECK_RETRY_MS * 2);
+
+      expect(checks()).toBe(1);
+    });
+
+    it('a new sign-in cancels the pending repeat: the new session is not checked again', async () => {
+      let online = false;
+      const { service, requests, stored } = createStub({
+        [SESSION_URL]: () => (online ? sessionCheck() : 'offline'),
+        [LOGIN_URL]: () => (online ? json(200, sessionBody('token-new')) : 'offline'),
+      });
+      stored.set(KEY, storeSession());
+      service.onAuthStateChange(() => undefined);
+      await advance(0);
+
+      online = true;
+      expect(await service.signIn('alice@example.test', 'secret-1')).toEqual({ ok: true });
+      await advance(SESSION_CHECK_RETRY_MS * 2);
+
+      expect(storedSession(stored)).toEqual(sessionBody('token-new'));
+      expect(requests.filter((request) => request.url === SESSION_URL)).toHaveLength(1);
+    });
+
+    it('a late 401 for the former token does not remove the session signed in meanwhile', async () => {
+      const answer = deferred<Response>();
+      const { service, stored } = createStub({
+        [SESSION_URL]: () => answer.promise,
+        [LOGIN_URL]: () => json(200, sessionBody('token-new')),
+      });
+      stored.set(KEY, storeSession());
+      const events: AuthEvent[] = [];
+      service.onAuthStateChange((event) => {
+        events.push(event);
+      });
+      await advance(0);
+
+      // Проверка прежнего токена ждёт ответа — а пользователь тем временем вошёл заново.
+      await service.signIn('alice@example.test', 'secret-1');
+      answer.resolve(refused());
+      await advance(0);
+
+      expect(storedSession(stored)).toEqual(sessionBody('token-new'));
+      expect(events).toEqual([{ type: 'signed-in', user: ALICE }]);
+    });
+
+    it('a late success for the former token does not restore the session after «Выйти»', async () => {
+      const answer = deferred<Response>();
+      const { service, requests, stored } = createStub({ [SESSION_URL]: () => answer.promise, [LOGOUT_URL]: noContent });
+      stored.set(KEY, storeSession());
+      const events: AuthEvent[] = [];
+      service.onAuthStateChange((event) => {
+        events.push(event);
+      });
+      await advance(0);
+
+      await service.signOut();
+      answer.resolve(sessionCheck());
+      await advance(0);
+
+      expect(stored.has(KEY)).toBe(false);
+      expect(await service.getSession()).toBeNull();
+      expect(events).toEqual([{ type: 'signed-out', user: null, reason: 'sign-out' }]);
+      expect(requests.filter((request) => request.url === SESSION_URL)).toHaveLength(1);
+    });
   });
 
   it('onAuthStateChange(): without a stored session the background check makes no request', async () => {
@@ -472,7 +679,7 @@ describe('createHttpAuthService', () => {
 
     expect(first).toEqual([
       { type: 'signed-in', user: ALICE },
-      { type: 'signed-out', user: null },
+      { type: 'signed-out', user: null, reason: 'sign-out' },
     ]);
     expect(second).toEqual(first);
 
@@ -512,10 +719,12 @@ describe('createHttpAuthService', () => {
   });
 
   it('a recovery session keeps working while the server is unreachable: its expiry is unknown until the server answers', async () => {
+    // Фейковые часы: неудачная проверка планирует повтор, которому не место в реальном времени теста.
+    vi.useFakeTimers();
     const recovery = { token: 'token-recovery', userId: 'user-alice', email: 'alice@example.test' };
     const { service, stored } = createStub({ [SESSION_URL]: () => 'offline' }, { recovery });
     service.onAuthStateChange(() => undefined);
-    await settle();
+    await advance(0);
 
     expect(await service.getSession()).toEqual(ALICE);
     expect(storedSession(stored)).toEqual({ token: 'token-recovery', expiresAt: null, user: ALICE });
@@ -537,7 +746,7 @@ describe('createHttpAuthService', () => {
     await settle();
     expect(events).toEqual([
       { type: 'signed-in', user: ALICE },
-      { type: 'signed-out', user: null },
+      { type: 'signed-out', user: null, reason: 'rejected' },
     ]);
   });
 });
