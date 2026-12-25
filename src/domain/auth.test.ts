@@ -9,7 +9,7 @@ function failure(code: string | null, message: string | null): ServiceError {
 }
 
 describe('MIN_PASSWORD_LENGTH', () => {
-  it('is the standard Supabase minimum', () => {
+  it('is the same minimum the local server enforces', () => {
     expect(MIN_PASSWORD_LENGTH).toBe(6);
   });
 });
@@ -99,7 +99,7 @@ describe('authErrorMessage', () => {
     }
   });
 
-  it('the texts of the hosted Supabase server are translated too', () => {
+  it('the texts of a server that answers without a code are translated too', () => {
     const cases: readonly (readonly [string | null, string, string])[] = [
       [null, 'For security purposes, you can only request this after 43 seconds.', AUTH_MESSAGES.rateLimited],
       [null, 'email rate limit exceeded', AUTH_MESSAGES.rateLimited],

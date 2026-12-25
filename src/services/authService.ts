@@ -1,19 +1,26 @@
 /**
- * Сервис авторизации — граница между приложением и облачным аккаунтом (Supabase Auth).
+ * Сервис авторизации — граница между приложением и локальным сервером (server/routes/auth.ts).
  *
- * Приложение работает только с интерфейсом AuthService: реализация на @supabase/supabase-js
- * подключается в main.ts, в тестах её подменяют фейком. Неудача возвращается результатом
- * с ошибкой ServiceError, а не исключением: приложение переводит ошибку на русский язык (domain/auth.ts).
+ * Приложение работает только с интерфейсом AuthService: реализация на requestJson
+ * (services/http.ts) подключается в main.ts, в тестах её подменяют фейком. Неудача
+ * возвращается результатом с ошибкой ServiceError, а не исключением: приложение переводит
+ * ошибку на русский язык (domain/auth.ts).
+ *
+ * Сессия — токен с сервера в localStorage (ключ задаёт main.ts): {token, expiresAt, user}.
+ * Приложение читает её через getSession() без сети; срок продлевает сервер. Любой 401
+ * от API — в том числе от запросов конфигурации, через invalidate() — удаляет сессию
+ * и сообщает подписантам событие signed-out.
  */
-import { isAuthApiError, isAuthRetryableFetchError } from '@supabase/supabase-js';
-import type { AuthChangeEvent, AuthError, Session, SupabaseClient, User } from '@supabase/supabase-js';
 import type { AuthEvent, AuthUser, ServiceError, ServiceFailure, ServiceSuccess } from '../domain/types';
+import { REQUEST_TIMEOUT_MS, requestJson } from './http';
+import type { HttpFailure } from './http';
+import type { RecoveryParameters } from './recoveryLink';
 
 /** Успешная регистрация. */
 export interface SignUpSuccess extends ServiceSuccess {
   /**
-   * true — на почту отправлена ссылка подтверждения: аккаунт создан, но вход не выполнен,
-   * пока ссылка не открыта. false — регистрация сразу входит в аккаунт.
+   * true — аккаунт создан, но вход будет выполнен после подтверждения email. Локальному
+   * серверу некуда отправлять письмо: регистрация всегда входит сразу (false).
    */
   readonly needsConfirmation: boolean;
 }
@@ -30,134 +37,369 @@ export interface AuthService {
   getSession(): Promise<AuthUser | null>;
   /** Подписывает на события входа, выхода, восстановления пароля и обновления токена; возвращает функцию отписки. */
   onAuthStateChange(listener: (event: AuthEvent) => void): () => void;
-  /**
-   * Регистрирует пользователя. При включённом подтверждении email сервер не выдаёт занятый
-   * адрес: отвечает успехом без пользователя или с пользователем, у которого пуст список
-   * identities. Ответ с пустым identities реализация возвращает неудачей с кодом
-   * user_already_exists; ответ вовсе без пользователя неотличим от обычной регистрации —
-   * он читается как «нужно подтвердить почту».
-   */
+  /** Регистрирует пользователя и сразу входит в аккаунт. */
   signUp(email: string, password: string): Promise<SignUpResult>;
   /** Входит по email и паролю. */
   signIn(email: string, password: string): Promise<AuthResult>;
   /**
-   * Выходит из аккаунта. Сервер недоступен — сессия всё равно убирается из браузера: «Выйти» — решение
-   * пользователя, и автоматическое восстановление входа не должно его отменить. Отозвать сессию
-   * на сервере в этом случае нельзя — она остаётся действовать до истечения.
+   * Выходит из аккаунта. Сервер недоступен — сессия всё равно убирается из браузера: «Выйти» —
+   * решение пользователя, и автоматическое восстановление входа не должно его отменять.
+   * Отозвать сессию на сервере в этом случае нельзя — она остаётся действовать до истечения.
    */
   signOut(): Promise<void>;
   /**
-   * Отправляет письмо со ссылкой для сброса пароля. redirectTo — адрес страницы приложения,
-   * по которому ссылка возвращает пользователя; адрес должен быть разрешён в настройках сервиса.
+   * Просит ссылку для сброса пароля. redirectTo — адрес страницы приложения, по которому
+   * ссылка возвращает пользователя; сервер принимает его только с тем же host, что у запроса.
    */
   resetPasswordForEmail(email: string, redirectTo: string): Promise<AuthResult>;
-  /** Ставит новый пароль — после перехода по ссылке из письма (событие password-recovery). */
+  /** Ставит новый пароль — после перехода по ссылке восстановления (событие password-recovery). */
   updatePassword(newPassword: string): Promise<AuthResult>;
 }
 
-/** Пользователь SDK: приложению нужны только идентификатор и адрес. */
-function toAuthUser(user: User): AuthUser {
-  return { id: user.id, email: user.email ?? '' };
+/** Хранилище сессии — то, что нужно от localStorage. */
+export interface SessionStorage {
+  getItem(key: string): string | null;
+  setItem(key: string, value: string): void;
+  removeItem(key: string): void;
 }
 
+/** Сессия в хранилище. */
+interface StoredSession {
+  readonly token: string;
+  /** Срок сессии (ISO-строка) или null — сервер ещё не назвал его: ссылка восстановления открыта без сети. */
+  readonly expiresAt: string | null;
+  readonly user: AuthUser;
+}
+
+export interface HttpAuthServiceOptions {
+  /** fetch можно подменить — например, в тестах; по умолчанию стандартный fetch браузера. */
+  readonly fetch?: typeof fetch;
+  /** Хранилище сессии; по умолчанию localStorage (createBrowserSessionStorage). */
+  readonly storage?: SessionStorage;
+  /** Адрес API — относительный `/api`: тот же origin, что у страницы. */
+  readonly apiUrl?: string;
+  /** Ключ сессии в хранилище; задаёт main.ts. */
+  readonly storageKey: string;
+  /** Часы; по умолчанию системные. */
+  readonly now?: () => Date;
+  /** Таймаут запросов; по умолчанию REQUEST_TIMEOUT_MS. */
+  readonly timeoutMs?: number;
+  /** Параметры из адреса страницы (recoveryLink.ts): ссылка восстановления только что открыта. */
+  readonly recovery?: RecoveryParameters | null;
+}
+
+/** Сервис авторизации с доступом к токену: им пользуется сервис конфигурации (cloudConfigService.ts). */
+export interface HttpAuthService extends AuthService {
+  /** Токен текущей сессии или null — сессии нет или она истекла. */
+  token(): string | null;
+  /**
+   * Сервер отверг токен (401): сессия удаляется, подписанты получают signed-out.
+   * Без сессии ничего не происходит — повторные 401 не дают лишних событий.
+   */
+  invalidate(): void;
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function readUser(value: unknown): AuthUser | null {
+  if (!isRecord(value) || typeof value['id'] !== 'string' || typeof value['email'] !== 'string') {
+    return null;
+  }
+  return { id: value['id'], email: value['email'] };
+}
+
+/** Ответ входа или регистрации: {token, expiresAt, user}; null — ответ не того вида. */
+function readSessionResponse(body: unknown): StoredSession | null {
+  if (!isRecord(body) || typeof body['token'] !== 'string' || body['token'] === '' || typeof body['expiresAt'] !== 'string') {
+    return null;
+  }
+  const user = readUser(body['user']);
+  return user === null ? null : { token: body['token'], expiresAt: body['expiresAt'], user };
+}
+
+/** Ответ GET /api/auth/session: {expiresAt, user} — срока и пользователя, без токена. */
+function readSessionCheck(body: unknown): { expiresAt: string; user: AuthUser } | null {
+  if (!isRecord(body) || typeof body['expiresAt'] !== 'string') {
+    return null;
+  }
+  const user = readUser(body['user']);
+  return user === null ? null : { expiresAt: body['expiresAt'], user };
+}
+
+/** Запись из хранилища как сессия; null — запись повреждена. */
+function readStoredSession(value: unknown): StoredSession | null {
+  if (!isRecord(value) || typeof value['token'] !== 'string' || value['token'] === '') {
+    return null;
+  }
+  const expiresAt = value['expiresAt'];
+  if (expiresAt !== null && typeof expiresAt !== 'string') {
+    return null;
+  }
+  const user = readUser(value['user']);
+  return user === null ? null : { token: value['token'], expiresAt, user };
+}
+
+/** Хранилище, недоступное целиком (запретено настройками браузера): читается пустым, записи игнорируются. */
+const NO_STORAGE: SessionStorage = {
+  getItem: () => null,
+  setItem: () => undefined,
+  removeItem: () => undefined,
+};
+
 /**
- * Переводит ошибку SDK в ServiceError. Код и текст берутся у сервера; нет сети — запрос не дошёл
- * до сервера (статус 0). Ответ сервера с ошибкой 5xx сетевой ошибкой не считается.
+ * Хранилище сессии на localStorage. Сам объект localStorage берётся при первой операции:
+ * недоступное хранилище не ломает запуск страницы, а сессия просто живёт до перезагрузки.
  */
-export function toServiceError(error: AuthError): ServiceError {
+export function createBrowserSessionStorage(): SessionStorage {
+  let base: SessionStorage | null = null;
+  function storage(): SessionStorage {
+    if (base === null) {
+      try {
+        base = window.localStorage;
+      } catch {
+        base = NO_STORAGE;
+      }
+    }
+    return base;
+  }
   return {
-    code: isAuthApiError(error) ? (error.code ?? null) : null,
-    message: error.message,
-    network: isAuthRetryableFetchError(error) && error.status === 0,
+    getItem: (key) => storage().getItem(key),
+    setItem: (key, value) => storage().setItem(key, value),
+    removeItem: (key) => storage().removeItem(key),
+  };
+}
+
+/** Хранилище, которое не бросает исключений через границу сервиса. */
+function safeStorage(storage: SessionStorage): SessionStorage {
+  return {
+    getItem(key) {
+      try {
+        return storage.getItem(key);
+      } catch {
+        return null;
+      }
+    },
+    setItem(key, value) {
+      try {
+        storage.setItem(key, value);
+      } catch {
+        // Записать не удалось: сессия не переживёт перезагрузку, но работает дальше.
+      }
+    },
+    removeItem(key) {
+      try {
+        storage.removeItem(key);
+      } catch {
+        // Удалять нечего.
+      }
+    },
   };
 }
 
 /**
- * Переводит событие SDK в событие приложения; null — событие приложению не нужно.
+ * Создаёт сервис авторизации на локальном REST API.
  *
- * INITIAL_SESSION — восстановленная при загрузке сессия — для приложения это вход.
- * USER_UPDATED приходит после смены пароля: пользователь тот же, для приложения это обновление токена.
+ * Если в адресе страницы были параметры восстановления, сессия из ссылки записывается сразу,
+ * а первое событие (password-recovery) получает первый подписант — синхронно при подписке:
+ * окно «Новый пароль» открывается при запуске. При первой подписке сессия из хранилища
+ * проверяется на сервере в фоне: 200 уточняет срок, 401 удаляет сессию (событие signed-out),
+ * нет сети — ничего не меняется.
  */
-export function toAuthEvent(event: AuthChangeEvent, session: Session | null): AuthEvent | null {
-  const user = session === null ? null : toAuthUser(session.user);
-  switch (event) {
-    case 'INITIAL_SESSION':
-    case 'SIGNED_IN':
-      return user === null ? null : { type: 'signed-in', user };
-    case 'PASSWORD_RECOVERY':
-      return user === null ? null : { type: 'password-recovery', user };
-    case 'TOKEN_REFRESHED':
-    case 'USER_UPDATED':
-      return user === null ? null : { type: 'token-refreshed', user };
-    case 'SIGNED_OUT':
-      return { type: 'signed-out', user: null };
-    default:
-      return null;
+export function createHttpAuthService(options: HttpAuthServiceOptions): HttpAuthService {
+  const fetchImpl = options.fetch ?? ((input, init) => globalThis.fetch(input, init));
+  const apiUrl = options.apiUrl ?? '/api';
+  const timeoutMs = options.timeoutMs ?? REQUEST_TIMEOUT_MS;
+  const now = options.now ?? ((): Date => new Date());
+  const storage = safeStorage(options.storage ?? createBrowserSessionStorage());
+  const listeners = new Set<(event: AuthEvent) => void>();
+  let checked = false;
+  /** Пользователь из ссылки восстановления — событие ждёт первого подписанта. */
+  let recoveryUser: AuthUser | null = null;
+
+  function emit(event: AuthEvent): void {
+    for (const listener of [...listeners]) {
+      listener(event);
+    }
   }
-}
 
-/** Результат с ошибкой SDK, если ошибка есть, иначе успех. */
-function resultOf(error: AuthError | null): AuthResult {
-  return error === null ? { ok: true } : { ok: false, error: toServiceError(error) };
-}
+  function writeSession(session: StoredSession): void {
+    storage.setItem(options.storageKey, JSON.stringify(session));
+  }
 
-/** Создаёт сервис авторизации на клиенте Supabase (services/supabaseClient.ts). */
-export function createSupabaseAuthService(client: SupabaseClient): AuthService {
-  const auth = client.auth;
+  /** Сессия из хранилища; повреждённая запись удаляется. */
+  function readSession(): StoredSession | null {
+    const raw = storage.getItem(options.storageKey);
+    if (raw === null) {
+      return null;
+    }
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(raw);
+    } catch {
+      parsed = null;
+    }
+    const session = readStoredSession(parsed);
+    if (session === null) {
+      storage.removeItem(options.storageKey);
+      return null;
+    }
+    return session;
+  }
+
+  /** Действующая сессия: из хранилища и не истёкшая; истёкшая удаляется. */
+  function currentSession(): StoredSession | null {
+    const session = readSession();
+    if (session === null) {
+      return null;
+    }
+    if (session.expiresAt !== null && Date.parse(session.expiresAt) <= now().getTime()) {
+      storage.removeItem(options.storageKey);
+      return null;
+    }
+    return session;
+  }
+
+  function token(): string | null {
+    const session = currentSession();
+    return session === null ? null : session.token;
+  }
+
+  function invalidate(): void {
+    if (readSession() === null) {
+      return;
+    }
+    storage.removeItem(options.storageKey);
+    emit({ type: 'signed-out', user: null });
+  }
+
+  /** Неудача ответа сервера; 401 означает, что токена больше нет — сессия удаляется. */
+  function failureOf(result: HttpFailure): ServiceError {
+    if (result.status === 401) {
+      invalidate();
+    }
+    return result.error;
+  }
+
+  function endpoint(path: string): string {
+    return `${apiUrl}/auth/${path}`;
+  }
+
+  /** Вход или регистрация: сессия из ответа сохраняется, подписанты получают signed-in. */
+  async function openSession(path: 'login' | 'signup', email: string, password: string): Promise<AuthResult> {
+    const result = await requestJson<unknown>(fetchImpl, endpoint(path), {
+      method: 'POST',
+      body: { email, password },
+      timeoutMs,
+    });
+    if (!result.ok) {
+      return { ok: false, error: failureOf(result) };
+    }
+    const session = readSessionResponse(result.body);
+    if (session === null) {
+      return { ok: false, error: { code: null, message: null, network: false } };
+    }
+    writeSession(session);
+    emit({ type: 'signed-in', user: session.user });
+    return { ok: true };
+  }
+
+  /** Фоновая проверка сохранённой сессии: сервер уточняет срок или отвергает токен. */
+  function checkSession(): void {
+    const session = currentSession();
+    if (session === null) {
+      return;
+    }
+    void requestJson<unknown>(fetchImpl, endpoint('session'), { token: session.token, timeoutMs }).then((result) => {
+      if (!result.ok) {
+        // Сеть или сбой — сессия остаётся как была; решит следующий запрос.
+        if (result.status === 401) {
+          invalidate();
+        }
+        return;
+      }
+      const check = readSessionCheck(result.body);
+      if (check !== null) {
+        writeSession({ token: session.token, expiresAt: check.expiresAt, user: check.user });
+      }
+    });
+  }
+
+  const recovery = options.recovery ?? null;
+  if (recovery !== null) {
+    // Ссылка восстановления открыта: токен из якоря — полноценная сессия, срок назовёт сервер.
+    const user: AuthUser = { id: recovery.userId, email: recovery.email };
+    writeSession({ token: recovery.token, expiresAt: null, user });
+    recoveryUser = user;
+  }
+
   return {
     async getSession() {
-      const { data } = await auth.getSession();
-      return data.session === null ? null : toAuthUser(data.session.user);
+      const session = currentSession();
+      return session === null ? null : session.user;
     },
 
     onAuthStateChange(listener) {
-      const { data } = auth.onAuthStateChange((event, session) => {
-        const mapped = toAuthEvent(event, session);
-        if (mapped !== null) {
-          listener(mapped);
-        }
-      });
+      listeners.add(listener);
+      if (recoveryUser !== null) {
+        const user = recoveryUser;
+        recoveryUser = null;
+        listener({ type: 'password-recovery', user });
+      }
+      if (!checked) {
+        checked = true;
+        checkSession();
+      }
       return () => {
-        data.subscription.unsubscribe();
+        listeners.delete(listener);
       };
     },
 
     async signUp(email, password) {
-      const response = await auth.signUp({ email, password });
-      if (response.error !== null) {
-        return { ok: false, error: toServiceError(response.error) };
-      }
-      // Успех с пользователем без identities — занятый email (см. AuthService.signUp).
-      const identities = response.data.user?.identities;
-      if (identities !== null && identities !== undefined && identities.length === 0) {
-        return { ok: false, error: { code: 'user_already_exists', message: null, network: false } };
-      }
-      return { ok: true, needsConfirmation: response.data.session === null };
+      const result = await openSession('signup', email, password);
+      return result.ok ? { ok: true, needsConfirmation: false } : result;
     },
 
-    async signIn(email, password) {
-      const { error } = await auth.signInWithPassword({ email, password });
-      return resultOf(error);
+    signIn(email, password) {
+      return openSession('login', email, password);
     },
 
     async signOut() {
-      // Без сети SDK оставляет сессию в хранилище — иначе вход, восстановленный при следующем открытии,
-      // был бы потерян из-за неудачного запроса. Для выхода это не подходит: сессия убирается хотя бы
-      // из этого браузера (scope: 'local' — выход не зависит от сети), а сервер отзывает её, когда доступен.
-      const { error } = await auth.signOut();
-      if (error !== null) {
-        await auth.signOut({ scope: 'local' });
+      const session = readSession();
+      if (session === null) {
+        return;
+      }
+      storage.removeItem(options.storageKey);
+      emit({ type: 'signed-out', user: null });
+      try {
+        await requestJson<unknown>(fetchImpl, endpoint('logout'), { method: 'POST', token: session.token, timeoutMs });
+      } catch {
+        // Выход — решение пользователя: от ответа сервера он не зависит.
       }
     },
 
     async resetPasswordForEmail(email, redirectTo) {
-      const { error } = await auth.resetPasswordForEmail(email, { redirectTo });
-      return resultOf(error);
+      const result = await requestJson<unknown>(fetchImpl, endpoint('recover'), {
+        method: 'POST',
+        body: { email, redirectTo },
+        timeoutMs,
+      });
+      return result.ok ? { ok: true } : { ok: false, error: failureOf(result) };
     },
 
     async updatePassword(newPassword) {
-      const { error } = await auth.updateUser({ password: newPassword });
-      return resultOf(error);
+      const result = await requestJson<unknown>(fetchImpl, endpoint('password'), {
+        method: 'PUT',
+        body: { password: newPassword },
+        token: token(),
+        timeoutMs,
+      });
+      return result.ok ? { ok: true } : { ok: false, error: failureOf(result) };
     },
+
+    token,
+
+    invalidate,
   };
 }

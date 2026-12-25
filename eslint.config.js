@@ -4,7 +4,7 @@ import js from '@eslint/js';
 import tseslint from 'typescript-eslint';
 
 export default tseslint.config(
-  { ignores: ['dist/'] },
+  { ignores: ['dist/', 'data/'] },
   js.configs.recommended,
   ...tseslint.configs.recommended,
   {
@@ -25,5 +25,10 @@ export default tseslint.config(
     // Служебные скрипты Node.
     files: ['scripts/**/*.mjs'],
     languageOptions: { globals: { console: 'readonly', Buffer: 'readonly' } },
+  },
+  {
+    // Локальный сервер: Node-приложение, запускается напрямую без сборки.
+    files: ['server/**/*.ts'],
+    languageOptions: { globals: { process: 'readonly', console: 'readonly' } },
   },
 );

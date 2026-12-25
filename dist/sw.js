@@ -54,7 +54,11 @@ self.addEventListener('activate', (event) => {
 
 self.addEventListener('fetch', (event) => {
   const request = event.request;
-  if (request.method !== 'GET' || new URL(request.url).origin !== self.location.origin) return;
+  const url = new URL(request.url);
+  // Запросы API своего origin не перехватываются: ответ сервера всегда свежий. Иначе
+  // service worker закэшировал бы GET /api/... (стратегия ниже кэширует всё удачное) и
+  // приложение читало бы устаревшую конфигурацию.
+  if (request.method !== 'GET' || url.origin !== self.location.origin || url.pathname.startsWith('/api/')) return;
   event.respondWith(respond(request));
 });
 

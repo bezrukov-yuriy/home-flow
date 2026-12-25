@@ -31,17 +31,21 @@ function emitIndexCopy(): Plugin {
 // appType 'mpa': страница статическая, клиентской маршрутизации нет,
 // поэтому неизвестные адреса должны давать 404, а не отдавать приложение.
 // base './': адреса манифеста и иконок в собранной странице остаются относительными —
-// приложение открывается и из корня сайта, и из подкаталога (GitHub Pages), и файлом.
+// приложение открывается и из корня сайта, и из подкаталога, и файлом.
+// API приложение зовёт по относительному адресу /api — тот же origin, что у страницы:
+// локальный сервер (server/index.ts) отдаёт и статику, и API на одном порту 4173.
 export default defineConfig({
   appType: 'mpa',
   base: './',
   // Кроме localhost и IP-адресов Vite отвечает только на перечисленные имена
   // хостов (защита от DNS rebinding). Имя туннеля случайное
   // (например, https://amber-squid-0478.a.tuna.free), поэтому разрешён весь
-  // домен tuna.free вместе с поддоменами. preview.allowedHosts по умолчанию
-  // наследует это значение — работает и `npm run dev`, и `npm run serve`.
+  // домен tuna.free вместе с поддоменами — работает и `npm run dev`.
+  // Запросы /api сервер разработки (npm run dev, порт 5173) передаёт локальному
+  // серверу приложения (npm run serve, порт 4173) — его запускают во втором терминале.
   server: {
     allowedHosts: ['.tuna.free'],
+    proxy: { '/api': 'http://127.0.0.1:4173' },
   },
   plugins: [viteSingleFile(), emitIndexCopy()],
   build: {
@@ -51,6 +55,7 @@ export default defineConfig({
   },
   test: {
     environment: 'happy-dom',
-    include: ['src/**/*.test.ts'],
+    // Тесты сервера (server/*.test.ts) помечены окружением node внутри файла.
+    include: ['src/**/*.test.ts', 'server/**/*.test.ts'],
   },
 });

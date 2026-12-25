@@ -93,7 +93,7 @@ export const AUTH_MODES: Readonly<Record<AuthMode, AuthModeSpec>> = {
   },
   reset: {
     title: 'Восстановление пароля',
-    intro: 'Пришлём на адрес ссылку для выбора нового пароля.',
+    intro: 'Ссылка для выбора нового пароля появится в консоли сервера (и в data/outbox/).',
     form: 'reset',
     email: true,
     password: null,
@@ -101,7 +101,7 @@ export const AUTH_MODES: Readonly<Record<AuthMode, AuthModeSpec>> = {
   },
   'new-password': {
     title: 'Новый пароль',
-    intro: 'Вы перешли по ссылке из письма. Придумайте новый пароль.',
+    intro: 'Вы перешли по ссылке для восстановления пароля. Придумайте новый пароль.',
     form: 'new-password',
     email: false,
     password: { label: 'Новый пароль', autocomplete: 'new-password', hint: 'Минимум 6 символов' },

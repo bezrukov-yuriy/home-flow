@@ -1,37 +1,36 @@
 // @vitest-environment node
-// Реализация на настоящем @supabase/supabase-js с подменённым fetch: запросы перехватываются,
-// ответы сервера задаёт тест, сеть не используется.
-import { createClient } from '@supabase/supabase-js';
-import type { AuthChangeEvent, Session, SupabaseClient, User } from '@supabase/supabase-js';
+// Реализация на requestJson с подменённым fetch: запросы перехватываются, ответы сервера
+// задаёт тест, сеть не используется. Хранилище сессии — Map с методами localStorage.
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { AUTH_MESSAGES, authErrorMessage } from '../domain/auth';
+import type { Mock } from 'vitest';
 import type { AuthEvent, ServiceError, ServiceFailure, ServiceSuccess } from '../domain/types';
-import { createSupabaseAuthService, toAuthEvent } from './authService';
+import { createHttpAuthService } from './authService';
+import type { HttpAuthService, SessionStorage } from './authService';
+import type { RecoveryParameters } from './recoveryLink';
 
-const PROJECT = 'https://stub.supabase.co';
-const ALICE: User = {
-  id: 'user-alice',
-  app_metadata: {},
-  user_metadata: {},
-  aud: 'authenticated',
-  created_at: '2026-12-22T09:00:00.000Z',
-  email: 'alice@example.test',
-};
-const ALICE_PUBLIC = { id: 'user-alice', email: 'alice@example.test' };
+const API = 'http://app.test/api';
+const KEY = 'home-flow-session';
+const SESSION_URL = '/api/auth/session';
+const LOGIN_URL = '/api/auth/login';
+const LOGOUT_URL = '/api/auth/logout';
+const PASSWORD_URL = '/api/auth/password';
+const ALICE = { id: 'user-alice', email: 'alice@example.test' };
+const TOKEN = 'token-alice';
+const NOW = Date.parse('2026-12-25T12:00:00.000Z');
+const DAY_MS = 86_400_000;
+const SESSION_EXPIRY = new Date(NOW + 30 * DAY_MS).toISOString();
 
-/** Ответ сервера с сессией — как у эндпоинта входа. */
-function sessionOf(user: User): Record<string, unknown> {
-  const encode = (value: object): string => Buffer.from(JSON.stringify(value)).toString('base64url');
-  const accessToken = `${encode({ alg: 'HS256', typ: 'JWT' })}.${encode({ sub: user.id, role: 'authenticated', exp: 4102444800 })}.signature`;
-  return {
-    access_token: accessToken,
-    token_type: 'bearer',
-    expires_in: 3600,
-    expires_at: 4102444800,
-    refresh_token: `refresh-${user.id}`,
-    user,
-  };
+/** Ответ сервера с сессией — как у эндпоинтов входа и регистрации. */
+function sessionBody(token: string = TOKEN, user = ALICE): Record<string, unknown> {
+  return { token, expiresAt: SESSION_EXPIRY, user };
 }
+
+/** Ответ GET /api/auth/session: срок и пользователь, без токена. */
+const sessionCheck = (): Response => json(200, { expiresAt: SESSION_EXPIRY, user: ALICE });
+
+const noContent = (): Response => new Response(null, { status: 204 });
+
+const refused = (): Response => json(401, { code: 'invalid_token', message: 'Invalid or expired session token' });
 
 function json(status: number, body: unknown): Response {
   return new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
@@ -48,327 +47,497 @@ function failureOf(result: ServiceSuccess | ServiceFailure): ServiceError {
 interface StubRequest {
   readonly method: string;
   /** Путь с параметрами адреса. */
-  readonly path: string;
-  /** Путь без параметров адреса. */
-  readonly pathname: string;
+  readonly url: string;
   readonly body: string;
+  readonly authorization: string | null;
 }
 
-type Route = (request: StubRequest) => Response | 'offline';
+type Answer = Response | 'offline';
 
-/** Клиент с подменённым fetch: route возвращает ответ сервера или 'offline' — сеть недоступна. */
-function createStub(route: Route): { client: SupabaseClient; requests: StubRequest[] } {
+/** Ответ по пути запроса; 'offline' — сеть недоступна. */
+type Routes = Readonly<Record<string, () => Answer>>;
+
+/** Хранилище на Map с методами localStorage. */
+function createStorage(): SessionStorage & { readonly values: Map<string, string> } {
+  const values = new Map<string, string>();
+  return {
+    values,
+    getItem: (key) => values.get(key) ?? null,
+    setItem: (key, value) => {
+      values.set(key, value);
+    },
+    removeItem: (key) => {
+      values.delete(key);
+    },
+  };
+}
+
+interface StubOptions {
+  /** Параметры восстановления, найденные в адресе страницы при создании сервиса. */
+  readonly recovery?: RecoveryParameters;
+  readonly now?: () => Date;
+}
+
+interface Stub {
+  readonly service: HttpAuthService;
+  readonly requests: StubRequest[];
+  /** Записи хранилища по ключам. */
+  readonly stored: Map<string, string>;
+}
+
+/**
+ * Сервис с заглушкой: путь запроса выбирает ответ из routes. Фоновая проверка сессии
+ * без своего пути получает обычный ответ; запрос по незнакомому пути — ошибка теста.
+ */
+function createStub(routes: Routes, options: StubOptions = {}): Stub {
   const requests: StubRequest[] = [];
-  const fetchMock = vi.fn<typeof fetch>(async (input, init) => {
-    const url = new URL(input instanceof Request ? input.url : String(input));
-    const request: StubRequest = {
-      method: init?.method ?? 'GET',
-      path: url.pathname + url.search,
-      pathname: url.pathname,
-      body: typeof init?.body === 'string' ? init.body : '',
+  const fetchMock: Mock<typeof fetch> = vi.fn(async (input, init) => {
+    const request = new Request(input, init);
+    const url = new URL(request.url);
+    const stubbed: StubRequest = {
+      method: request.method,
+      url: url.pathname + url.search,
+      body: await request.text(),
+      authorization: request.headers.get('Authorization'),
     };
-    requests.push(request);
-    const response = route(request);
+    requests.push(stubbed);
+    const handler = routes[stubbed.url] ?? (stubbed.url === SESSION_URL ? sessionCheck : undefined);
+    if (handler === undefined) {
+      throw new Error(`нет заглушки для ${stubbed.method} ${stubbed.url}`);
+    }
+    const response = handler();
     if (response === 'offline') {
       throw new TypeError('Failed to fetch');
     }
     return response;
   });
-  const client: SupabaseClient = createClient(PROJECT, 'anon-key', {
-    global: { fetch: fetchMock },
-    auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false },
+  const storage = createStorage();
+  const service = createHttpAuthService({
+    fetch: fetchMock,
+    storage,
+    apiUrl: API,
+    storageKey: KEY,
+    now: options.now ?? ((): Date => new Date(NOW)),
+    recovery: options.recovery ?? null,
   });
-  return { client, requests };
+  return { service, requests, stored: storage.values };
 }
 
-/** Даёт отложенным событиям SDK (INITIAL_SESSION) сработать. */
+/** Даёт фоновой проверке сессии завершиться. */
 function settle(): Promise<void> {
   return new Promise((resolve) => {
     globalThis.setTimeout(resolve, 0);
   });
 }
 
-describe('toAuthEvent', () => {
-  const session: Session = { access_token: 'token', refresh_token: 'refresh', expires_in: 3600, token_type: 'bearer', user: ALICE };
-  const cases: readonly (readonly [AuthChangeEvent, AuthEvent | null])[] = [
-    ['INITIAL_SESSION', { type: 'signed-in', user: ALICE_PUBLIC }],
-    ['SIGNED_IN', { type: 'signed-in', user: ALICE_PUBLIC }],
-    ['SIGNED_OUT', { type: 'signed-out', user: null }],
-    ['PASSWORD_RECOVERY', { type: 'password-recovery', user: ALICE_PUBLIC }],
-    ['TOKEN_REFRESHED', { type: 'token-refreshed', user: ALICE_PUBLIC }],
-    ['USER_UPDATED', { type: 'token-refreshed', user: ALICE_PUBLIC }],
-  ];
+/** Сессия, записанная сервисом в хранилище. */
+function storedSession(stored: Map<string, string>): Record<string, unknown> {
+  const raw = stored.get(KEY);
+  if (raw === undefined) {
+    throw new Error('сессия не записана в хранилище');
+  }
+  return JSON.parse(raw) as Record<string, unknown>;
+}
 
-  it.each(cases)('%s', (event, expected) => {
-    expect(toAuthEvent(event, session)).toEqual(expected);
-  });
-
-  it('events without a user and unknown events are dropped', () => {
-    expect(toAuthEvent('INITIAL_SESSION', null)).toBeNull();
-    expect(toAuthEvent('SIGNED_IN', null)).toBeNull();
-    expect(toAuthEvent('MFA_CHALLENGE_VERIFIED', session)).toBeNull();
-  });
-
-  it('a user without an email gets an empty one', () => {
-    expect(toAuthEvent('SIGNED_IN', { ...session, user: { ...ALICE, email: undefined } })).toEqual({
-      type: 'signed-in',
-      user: { id: 'user-alice', email: '' },
-    });
-  });
+afterEach(() => {
+  vi.useRealTimers();
 });
 
-describe('createSupabaseAuthService', () => {
-  const clients: SupabaseClient[] = [];
+describe('createHttpAuthService', () => {
+  it('getSession(): nothing stored → null, without any request', async () => {
+    const { service, requests } = createStub({});
 
-  /** Клиент с заглушкой: путь с параметрами адреса или без них ведёт к своему ответу; незнакомый путь — ошибка теста. */
-  function stub(routes: Readonly<Record<string, () => Response | 'offline'>>): { client: SupabaseClient; requests: StubRequest[] } {
-    const stubbed = createStub((request) => {
-      const handler = routes[request.path] ?? routes[request.pathname];
-      if (handler === undefined) {
-        throw new Error(`нет заглушки для ${request.method} ${request.path}`);
-      }
-      return handler();
+    expect(await service.getSession()).toBeNull();
+    expect(service.token()).toBeNull();
+    expect(requests).toHaveLength(0);
+  });
+
+  it('getSession(): the stored session is returned; an expired or damaged one is removed', async () => {
+    let time = NOW;
+    const { service, stored } = createStub({}, { now: () => new Date(time) });
+    const valid = JSON.stringify({ token: TOKEN, expiresAt: new Date(NOW + DAY_MS).toISOString(), user: ALICE });
+    stored.set(KEY, valid);
+
+    expect(await service.getSession()).toEqual(ALICE);
+    expect(service.token()).toBe(TOKEN);
+
+    // Срок истёк минуту назад — сессии больше нет.
+    time += DAY_MS + 60_000;
+    expect(await service.getSession()).toBeNull();
+    expect(stored.has(KEY)).toBe(false);
+
+    // Запись без токена или не JSON — не сессия.
+    stored.set(KEY, JSON.stringify({ expiresAt: new Date(NOW + DAY_MS).toISOString(), user: ALICE }));
+    expect(await service.getSession()).toBeNull();
+    stored.set(KEY, 'not json');
+    expect(await service.getSession()).toBeNull();
+    expect(stored.has(KEY)).toBe(false);
+  });
+
+  it('signIn(): posts the credentials, stores the session and emits signed-in', async () => {
+    const { service, requests, stored } = createStub({ [LOGIN_URL]: () => json(200, sessionBody()) });
+    const events: AuthEvent[] = [];
+    service.onAuthStateChange((event) => {
+      events.push(event);
     });
-    clients.push(stubbed.client);
-    return stubbed;
-  }
-
-  afterEach(() => {
-    for (const client of clients.splice(0)) {
-      client.auth.dispose();
-    }
-  });
-
-  it('getSession(): no session → null', async () => {
-    const { client } = stub({});
-    expect(await createSupabaseAuthService(client).getSession()).toBeNull();
-  });
-
-  it('signIn(): posts the credentials and the session user is returned afterwards', async () => {
-    const { client, requests } = stub({ '/auth/v1/token?grant_type=password': () => json(200, sessionOf(ALICE)) });
-    const service = createSupabaseAuthService(client);
 
     expect(await service.signIn('alice@example.test', 'secret-1')).toEqual({ ok: true });
-    expect(requests[0]?.method).toBe('POST');
-    expect(JSON.parse(requests[0]?.body ?? '{}')).toMatchObject({ email: 'alice@example.test', password: 'secret-1' });
-    expect(await service.getSession()).toEqual(ALICE_PUBLIC);
+
+    const [request] = requests;
+    expect(request?.method).toBe('POST');
+    expect(request?.url).toBe(LOGIN_URL);
+    expect(request?.authorization).toBeNull();
+    expect(JSON.parse(request?.body ?? '{}')).toEqual({ email: 'alice@example.test', password: 'secret-1' });
+    expect(storedSession(stored)).toEqual(sessionBody());
+    expect(await service.getSession()).toEqual(ALICE);
+    await settle();
+    expect(events).toEqual([{ type: 'signed-in', user: ALICE }]);
   });
 
-  it('signIn(): wrong credentials → failure with the server code and message, translated by the domain', async () => {
-    const { client } = stub({
-      '/auth/v1/token?grant_type=password': () =>
-        json(400, { error_code: 'invalid_credentials', error: 'Invalid login credentials' }),
+  it('signIn(): wrong credentials → failure with the server code; nothing is stored', async () => {
+    const { service, stored } = createStub({
+      [LOGIN_URL]: () => json(400, { code: 'invalid_credentials', message: 'Invalid login credentials' }),
+    });
+    const events: AuthEvent[] = [];
+    service.onAuthStateChange((event) => {
+      events.push(event);
     });
 
-    const result = await createSupabaseAuthService(client).signIn('alice@example.test', 'wrong-1');
+    const result = await service.signIn('alice@example.test', 'wrong-1');
 
     expect(result).toEqual({
       ok: false,
       error: { code: 'invalid_credentials', message: 'Invalid login credentials', network: false },
     });
-    expect(authErrorMessage(failureOf(result))).toBe(AUTH_MESSAGES.invalidCredentials);
+    expect(stored.size).toBe(0);
+    await settle();
+    expect(events).toEqual([]);
   });
 
   it('signIn(): no network → network failure', async () => {
-    const { client } = stub({ '/auth/v1/token?grant_type=password': () => 'offline' });
+    const { service } = createStub({ [LOGIN_URL]: () => 'offline' });
 
-    const result = await createSupabaseAuthService(client).signIn('alice@example.test', 'secret-1');
-
-    expect(failureOf(result).network).toBe(true);
+    expect(failureOf(await service.signIn('alice@example.test', 'secret-1')).network).toBe(true);
   });
 
-  it('signIn(): a server error is not a network failure', async () => {
-    const { client } = stub({
-      '/auth/v1/token?grant_type=password': () => new Response('Internal Server Error', { status: 500 }),
-    });
+  it('signIn(): a malformed success answer is a failure without a session', async () => {
+    const { service, stored } = createStub({ [LOGIN_URL]: () => json(200, { token: TOKEN }) });
 
-    const result = await createSupabaseAuthService(client).signIn('alice@example.test', 'secret-1');
+    const result = await service.signIn('alice@example.test', 'secret-1');
 
-    expect(failureOf(result).network).toBe(false);
+    expect(result.ok).toBe(false);
+    expect(stored.size).toBe(0);
   });
 
-  it('signUp(): a user without a session needs to confirm the email', async () => {
-    const { client, requests } = stub({ '/auth/v1/signup': () => json(200, { user: ALICE, session: null }) });
+  it('signUp(): stores the session and needs no confirmation', async () => {
+    const { service, requests, stored } = createStub({ '/api/auth/signup': () => json(201, sessionBody()) });
 
-    expect(await createSupabaseAuthService(client).signUp('alice@example.test', 'secret-1')).toEqual({
-      ok: true,
-      needsConfirmation: true,
-    });
-    expect(requests[0]?.method).toBe('POST');
-    expect(JSON.parse(requests[0]?.body ?? '{}')).toMatchObject({ email: 'alice@example.test', password: 'secret-1' });
+    expect(await service.signUp('alice@example.test', 'secret-1')).toEqual({ ok: true, needsConfirmation: false });
+
+    const [request] = requests;
+    expect(request?.method).toBe('POST');
+    expect(request?.url).toBe('/api/auth/signup');
+    expect(JSON.parse(request?.body ?? '{}')).toEqual({ email: 'alice@example.test', password: 'secret-1' });
+    expect(storedSession(stored)).toEqual(sessionBody());
+    expect(await service.getSession()).toEqual(ALICE);
   });
 
-  it('signUp(): a user with a session is signed in at once', async () => {
-    const { client } = stub({ '/auth/v1/signup': () => json(200, sessionOf(ALICE)) });
+  it('signUp(): the server refuses → failure with its code', async () => {
+    const { service } = createStub({ '/api/auth/signup': () => json(409, { code: 'user_already_exists', message: 'User already registered' }) });
 
-    expect(await createSupabaseAuthService(client).signUp('alice@example.test', 'secret-1')).toEqual({
-      ok: true,
-      needsConfirmation: false,
-    });
-  });
-
-  it('signUp(): success with no identities is an already registered email', async () => {
-    const obfuscated: User = { ...ALICE, identities: [] };
-    const { client } = stub({ '/auth/v1/signup': () => json(200, { user: obfuscated, session: null }) });
-
-    const result = await createSupabaseAuthService(client).signUp('alice@example.test', 'secret-1');
-
-    expect(result).toEqual({ ok: false, error: { code: 'user_already_exists', message: null, network: false } });
-    expect(authErrorMessage(failureOf(result))).toBe(AUTH_MESSAGES.userExists);
-  });
-
-  it('signUp(): the server rejects the email → failure with its code', async () => {
-    const { client } = stub({
-      '/auth/v1/signup': () => json(422, { error_code: 'user_already_exists', error: 'User already registered' }),
-    });
-
-    const result = await createSupabaseAuthService(client).signUp('alice@example.test', 'secret-1');
-
-    expect(result).toEqual({
+    expect(await service.signUp('alice@example.test', 'secret-1')).toEqual({
       ok: false,
       error: { code: 'user_already_exists', message: 'User already registered', network: false },
     });
   });
 
-  it('signUp(): a short password is reported with the server code', async () => {
-    const { client } = stub({
-      '/auth/v1/signup': () => json(422, { error_code: 'weak_password', error: 'Password should be at least 6 characters' }),
+  it('signOut(): removes the session and emits signed-out, then posts logout with the former token', async () => {
+    const { service, requests, stored } = createStub({ [LOGIN_URL]: () => json(200, sessionBody()), [LOGOUT_URL]: noContent });
+    const events: AuthEvent[] = [];
+    service.onAuthStateChange((event) => {
+      events.push(event);
     });
-
-    const result = await createSupabaseAuthService(client).signUp('alice@example.test', '123');
-
-    expect(authErrorMessage(failureOf(result))).toBe(AUTH_MESSAGES.passwordTooShort);
-  });
-
-  it('signOut(): with a session posts to logout and resolves even when the server refuses', async () => {
-    const ok = stub({
-      '/auth/v1/token?grant_type=password': () => json(200, sessionOf(ALICE)),
-      '/auth/v1/logout?scope=global': () => new Response(null, { status: 204 }),
-    });
-    const service = createSupabaseAuthService(ok.client);
     await service.signIn('alice@example.test', 'secret-1');
 
     await service.signOut();
 
-    expect(ok.requests.at(-1)?.method).toBe('POST');
-    expect(ok.requests.at(-1)?.path.startsWith('/auth/v1/logout')).toBe(true);
     expect(await service.getSession()).toBeNull();
-
-    const failing = stub({
-      '/auth/v1/token?grant_type=password': () => json(200, sessionOf(ALICE)),
-      '/auth/v1/logout?scope=global': () => json(500, { error: 'oops' }),
-    });
-    const failingService = createSupabaseAuthService(failing.client);
-    await failingService.signIn('alice@example.test', 'secret-1');
-    await expect(failingService.signOut()).resolves.toBeUndefined();
-    // Сервер отказал — сессия всё равно убрана из браузера, чтобы вход не восстановился сам.
-    expect(await failingService.getSession()).toBeNull();
-  });
-
-  it('signOut(): no network — the session still leaves the browser; the second request is local', async () => {
-    const offline = stub({
-      '/auth/v1/token?grant_type=password': () => json(200, sessionOf(ALICE)),
-      '/auth/v1/logout': () => 'offline',
-    });
-    const service = createSupabaseAuthService(offline.client);
-    await service.signIn('alice@example.test', 'secret-1');
-    expect(await service.getSession()).toEqual(ALICE_PUBLIC);
-
-    await service.signOut();
-
-    expect(await service.getSession()).toBeNull();
-    expect(offline.requests.filter((request) => request.pathname === '/auth/v1/logout').map((request) => request.path)).toEqual([
-      '/auth/v1/logout?scope=global',
-      '/auth/v1/logout?scope=local',
+    expect(service.token()).toBeNull();
+    expect(stored.has(KEY)).toBe(false);
+    const logout = requests.find((request) => request.url === LOGOUT_URL);
+    expect(logout?.method).toBe('POST');
+    // Запрос выходит с прежним токеном — сессия отзывается и на сервере.
+    expect(logout?.authorization).toBe(`Bearer ${TOKEN}`);
+    await settle();
+    expect(events).toEqual([
+      { type: 'signed-in', user: ALICE },
+      { type: 'signed-out', user: null },
     ]);
   });
 
-  it('resetPasswordForEmail(): posts the address and the return address of the application', async () => {
-    const { client, requests } = stub({
-      '/auth/v1/recover': () => json(200, { ok: true }),
+  it('signOut(): the server refuses or the network is down — the session still leaves the browser', async () => {
+    for (const answer of [(): Answer => json(500, { code: 'internal' }), (): Answer => 'offline']) {
+      const { service } = createStub({ [LOGIN_URL]: () => json(200, sessionBody()), [LOGOUT_URL]: answer });
+      await service.signIn('alice@example.test', 'secret-1');
+
+      await expect(service.signOut()).resolves.toBeUndefined();
+
+      expect(await service.getSession()).toBeNull();
+    }
+  });
+
+  it('signOut(): without a session nothing is requested and no event is emitted', async () => {
+    const { service, requests } = createStub({ [LOGOUT_URL]: noContent });
+    const events: AuthEvent[] = [];
+    service.onAuthStateChange((event) => {
+      events.push(event);
     });
 
-    const result = await createSupabaseAuthService(client).resetPasswordForEmail('alice@example.test', 'http://localhost:4173/');
+    await service.signOut();
+
+    expect(requests).toHaveLength(0);
+    expect(events).toEqual([]);
+  });
+
+  it('resetPasswordForEmail(): posts the address and the return address of the application', async () => {
+    const { service, requests } = createStub({ '/api/auth/recover': () => json(200, {}) });
+
+    const result = await service.resetPasswordForEmail('alice@example.test', 'http://localhost:4173/');
 
     expect(result).toEqual({ ok: true });
-    expect(requests[0]?.method).toBe('POST');
-    expect(requests[0]?.path.startsWith('/auth/v1/recover')).toBe(true);
-    expect(requests[0]?.body).toContain('alice@example.test');
-    // Адрес возврата SDK передаёт серверу — параметром адреса запроса.
-    expect(decodeURIComponent(requests[0]?.path ?? '')).toContain('redirect_to=http://localhost:4173/');
+    const [request] = requests;
+    expect(request?.method).toBe('POST');
+    expect(request?.url).toBe('/api/auth/recover');
+    expect(request?.authorization).toBeNull();
+    expect(JSON.parse(request?.body ?? '{}')).toEqual({ email: 'alice@example.test', redirectTo: 'http://localhost:4173/' });
   });
 
-  it('resetPasswordForEmail(): failure with the server code', async () => {
-    const { client } = stub({
-      '/auth/v1/recover': () =>
-        json(429, {
-          error_code: 'over_request_rate_limit',
-          error: 'For security purposes, you can only request this once every 60 seconds',
-        }),
+  it('resetPasswordForEmail(): failure with the server code, translated by the domain', async () => {
+    const { service } = createStub({
+      '/api/auth/recover': () => json(400, { code: 'invalid_redirect_to', message: 'Redirect URL is not allowed' }),
     });
 
-    const result = await createSupabaseAuthService(client).resetPasswordForEmail('alice@example.test', 'http://localhost:4173/');
+    const result = await service.resetPasswordForEmail('alice@example.test', 'https://evil.example/');
 
-    expect(authErrorMessage(failureOf(result))).toBe(AUTH_MESSAGES.rateLimited);
+    expect(result).toEqual({
+      ok: false,
+      error: { code: 'invalid_redirect_to', message: 'Redirect URL is not allowed', network: false },
+    });
   });
 
-  it('updatePassword(): with a session puts the new password; success and failure', async () => {
-    const ok = stub({
-      '/auth/v1/token?grant_type=password': () => json(200, sessionOf(ALICE)),
-      '/auth/v1/user': () => json(200, { user: ALICE }),
-    });
-    const service = createSupabaseAuthService(ok.client);
+  it('resetPasswordForEmail(): no network → network failure', async () => {
+    const { service } = createStub({ '/api/auth/recover': () => 'offline' });
+
+    expect(failureOf(await service.resetPasswordForEmail('alice@example.test', 'http://localhost:4173/')).network).toBe(true);
+  });
+
+  it('updatePassword(): puts the new password with the session token', async () => {
+    const { service, requests } = createStub({ [LOGIN_URL]: () => json(200, sessionBody()), [PASSWORD_URL]: noContent });
     await service.signIn('alice@example.test', 'secret-1');
 
     expect(await service.updatePassword('new-secret-1')).toEqual({ ok: true });
 
-    const update = ok.requests.find((request) => request.method === 'PUT');
-    expect(update?.path.startsWith('/auth/v1/user')).toBe(true);
-    expect(JSON.parse(update?.body ?? '{}')).toMatchObject({ password: 'new-secret-1' });
-
-    const failing = stub({
-      '/auth/v1/token?grant_type=password': () => json(200, sessionOf(ALICE)),
-      '/auth/v1/user': () => json(422, { error_code: 'weak_password', error: 'Password should be at least 6 characters' }),
-    });
-    const failingService = createSupabaseAuthService(failing.client);
-    await failingService.signIn('alice@example.test', 'secret-1');
-    const result = await failingService.updatePassword('123');
-    expect(authErrorMessage(failureOf(result))).toBe(AUTH_MESSAGES.passwordTooShort);
+    const update = requests.find((request) => request.url === PASSWORD_URL);
+    expect(update?.method).toBe('PUT');
+    expect(update?.authorization).toBe(`Bearer ${TOKEN}`);
+    expect(JSON.parse(update?.body ?? '{}')).toEqual({ password: 'new-secret-1' });
   });
 
-  it('updatePassword(): without a session the SDK refuses before any request', async () => {
-    const { client, requests } = stub({});
+  it('updatePassword(): the server refuses → failure with its code; the session stays', async () => {
+    const { service } = createStub({
+      [LOGIN_URL]: () => json(200, sessionBody()),
+      [PASSWORD_URL]: () => json(422, { code: 'weak_password', message: 'Password should be at least 6 characters' }),
+    });
+    await service.signIn('alice@example.test', 'secret-1');
 
-    const result = await createSupabaseAuthService(client).updatePassword('new-secret-1');
+    const result = await service.updatePassword('123');
 
-    expect(failureOf(result).network).toBe(false);
+    expect(result).toEqual({
+      ok: false,
+      error: { code: 'weak_password', message: 'Password should be at least 6 characters', network: false },
+    });
+    expect(await service.getSession()).toEqual(ALICE);
+  });
+
+  it('updatePassword(): 401 → the session is removed and signed-out is emitted', async () => {
+    const { service, stored } = createStub({ [LOGIN_URL]: () => json(200, sessionBody()), [PASSWORD_URL]: refused });
+    const events: AuthEvent[] = [];
+    service.onAuthStateChange((event) => {
+      events.push(event);
+    });
+    await service.signIn('alice@example.test', 'secret-1');
+    await settle();
+
+    const result = await service.updatePassword('new-secret-1');
+
+    expect(failureOf(result).code).toBe('invalid_token');
+    expect(stored.has(KEY)).toBe(false);
+    expect(await service.getSession()).toBeNull();
+    expect(events).toEqual([
+      { type: 'signed-in', user: ALICE },
+      { type: 'signed-out', user: null },
+    ]);
+  });
+
+  it('updatePassword(): without a session the request goes without a token and no event is emitted', async () => {
+    const { service, requests } = createStub({ [PASSWORD_URL]: refused });
+    const events: AuthEvent[] = [];
+    service.onAuthStateChange((event) => {
+      events.push(event);
+    });
+
+    const result = await service.updatePassword('new-secret-1');
+
+    expect(failureOf(result).code).toBe('invalid_token');
+    expect(requests[0]?.authorization).toBeNull();
+    await settle();
+    expect(events).toEqual([]);
+  });
+
+  it('onAuthStateChange(): the first subscription starts a background session check; 200 updates the expiry', async () => {
+    const { service, requests, stored } = createStub({ [SESSION_URL]: () => json(200, { expiresAt: SESSION_EXPIRY, user: ALICE }) });
+    stored.set(KEY, JSON.stringify({ token: TOKEN, expiresAt: new Date(NOW + 10 * DAY_MS).toISOString(), user: ALICE }));
+
+    service.onAuthStateChange(() => undefined);
+    service.onAuthStateChange(() => undefined);
+    await settle();
+
+    expect(requests).toHaveLength(1);
+    expect(requests[0]?.method).toBe('GET');
+    expect(requests[0]?.url).toBe(SESSION_URL);
+    expect(requests[0]?.authorization).toBe(`Bearer ${TOKEN}`);
+    expect(storedSession(stored)).toEqual({ token: TOKEN, expiresAt: SESSION_EXPIRY, user: ALICE });
+  });
+
+  it('onAuthStateChange(): 401 at the background check → the session is removed and signed-out is emitted once', async () => {
+    const { service, stored } = createStub({ [SESSION_URL]: refused });
+    stored.set(KEY, JSON.stringify({ token: TOKEN, expiresAt: SESSION_EXPIRY, user: ALICE }));
+    const events: AuthEvent[] = [];
+    const late: AuthEvent[] = [];
+    service.onAuthStateChange((event) => {
+      events.push(event);
+    });
+    service.onAuthStateChange((event) => {
+      late.push(event);
+    });
+
+    await settle();
+
+    expect(stored.has(KEY)).toBe(false);
+    expect(await service.getSession()).toBeNull();
+    expect(events).toEqual([{ type: 'signed-out', user: null }]);
+    expect(late).toEqual([{ type: 'signed-out', user: null }]);
+  });
+
+  it('onAuthStateChange(): no network at the background check → the session stays, no events', async () => {
+    const { service, stored } = createStub({ [SESSION_URL]: () => 'offline' });
+    const session = JSON.stringify({ token: TOKEN, expiresAt: SESSION_EXPIRY, user: ALICE });
+    stored.set(KEY, session);
+    const events: AuthEvent[] = [];
+    service.onAuthStateChange((event) => {
+      events.push(event);
+    });
+
+    await settle();
+
+    expect(stored.get(KEY)).toBe(session);
+    expect(events).toEqual([]);
+  });
+
+  it('onAuthStateChange(): without a stored session the background check makes no request', async () => {
+    const { service, requests } = createStub({});
+
+    service.onAuthStateChange(() => undefined);
+    await settle();
+
     expect(requests).toHaveLength(0);
   });
 
-  it('onAuthStateChange(): sign-in and sign-out arrive as application events; unsubscribe stops them', async () => {
-    const { client } = stub({
-      '/auth/v1/token?grant_type=password': () => json(200, sessionOf(ALICE)),
-      '/auth/v1/logout?scope=global': () => new Response(null, { status: 204 }),
+  it('onAuthStateChange(): sign-in and sign-out arrive at every subscriber; unsubscribe stops them', async () => {
+    const { service } = createStub({ [LOGIN_URL]: () => json(200, sessionBody()), [LOGOUT_URL]: noContent });
+    const first: AuthEvent[] = [];
+    const second: AuthEvent[] = [];
+    const stopFirst = service.onAuthStateChange((event) => {
+      first.push(event);
     });
-    const service = createSupabaseAuthService(client);
-    const events: AuthEvent[] = [];
-    const stop = service.onAuthStateChange((event) => {
-      events.push(event);
+    service.onAuthStateChange((event) => {
+      second.push(event);
     });
     await settle();
-    // Сессии нет — INITIAL_SESSION приложению не передаётся.
-    expect(events).toEqual([]);
+    expect(first).toEqual([]);
+    expect(second).toEqual([]);
 
     await service.signIn('alice@example.test', 'secret-1');
     await service.signOut();
 
-    expect(events).toEqual([
-      { type: 'signed-in', user: ALICE_PUBLIC },
+    expect(first).toEqual([
+      { type: 'signed-in', user: ALICE },
       { type: 'signed-out', user: null },
     ]);
+    expect(second).toEqual(first);
 
-    stop();
+    stopFirst();
     await service.signIn('alice@example.test', 'secret-1');
-    expect(events).toHaveLength(2);
+
+    expect(first).toHaveLength(2);
+    expect(second).toHaveLength(3);
+  });
+
+  it('recovery parameters from the address: the session is stored and the first subscriber gets password-recovery synchronously', async () => {
+    const recovery = { token: 'token-recovery', userId: 'user-alice', email: 'alice@example.test' };
+    const { service, requests, stored } = createStub({}, { recovery });
+
+    // Сессия из ссылки доступна сразу — без сети и без запроса.
+    expect(await service.getSession()).toEqual(ALICE);
+    expect(service.token()).toBe('token-recovery');
+
+    const first: AuthEvent[] = [];
+    const second: AuthEvent[] = [];
+    service.onAuthStateChange((event) => {
+      first.push(event);
+    });
+    // Событие восстановления отдаётся первому подписанту синхронно — при подписке.
+    expect(first).toEqual([{ type: 'password-recovery', user: ALICE }]);
+    service.onAuthStateChange((event) => {
+      second.push(event);
+    });
+
+    await settle();
+
+    expect(second).toEqual([]);
+    // Фоновая проверка уточнила срок сессии.
+    expect(requests[0]?.url).toBe(SESSION_URL);
+    expect(requests[0]?.authorization).toBe('Bearer token-recovery');
+    expect(storedSession(stored)).toEqual({ token: 'token-recovery', expiresAt: SESSION_EXPIRY, user: ALICE });
+  });
+
+  it('a recovery session keeps working while the server is unreachable: its expiry is unknown until the server answers', async () => {
+    const recovery = { token: 'token-recovery', userId: 'user-alice', email: 'alice@example.test' };
+    const { service, stored } = createStub({ [SESSION_URL]: () => 'offline' }, { recovery });
+    service.onAuthStateChange(() => undefined);
+    await settle();
+
+    expect(await service.getSession()).toEqual(ALICE);
+    expect(storedSession(stored)).toEqual({ token: 'token-recovery', expiresAt: null, user: ALICE });
+  });
+
+  it('invalidate(): removes the session and emits signed-out once; without a session it does nothing', async () => {
+    const { service, stored } = createStub({ [LOGIN_URL]: () => json(200, sessionBody()) });
+    const events: AuthEvent[] = [];
+    service.onAuthStateChange((event) => {
+      events.push(event);
+    });
+    await service.signIn('alice@example.test', 'secret-1');
+
+    service.invalidate();
+    service.invalidate();
+
+    expect(await service.getSession()).toBeNull();
+    expect(stored.has(KEY)).toBe(false);
+    await settle();
+    expect(events).toEqual([
+      { type: 'signed-in', user: ALICE },
+      { type: 'signed-out', user: null },
+    ]);
   });
 });

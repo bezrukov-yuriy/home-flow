@@ -1,12 +1,9 @@
-# dist/ не игнорируется: собранная версия публикуется в репозитории;
-# на GitHub Pages её собирает workflow .github/workflows/deploy.yml
+# dist/ не игнорируется: собранная версия публикуется в репозитории вместе с исходниками.
 node_modules/
 coverage/
 todo/
 *.log
 .DS_Store
 
-# Локальные настройки сборки: адрес и ключ проекта Supabase (образец — .env.example)
-.env
-.env.*
-!.env.example
+# Локальный сервер: база данных (data/home-flow.db) и «письма» — ссылки восстановления (data/outbox/).
+data/

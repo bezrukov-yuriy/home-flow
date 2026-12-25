@@ -6,13 +6,15 @@ import { createShoppingApp } from './app/createShoppingApp';
 import { createTabsApp } from './app/createTabsApp';
 import { createTabsSettingsApp } from './app/createTabsSettingsApp';
 import { createDailyTodoApp, createTodoApp } from './app/createTodoApp';
-import { createSupabaseAuthService } from './services/authService';
+import { createBrowserSessionStorage, createHttpAuthService } from './services/authService';
 import { createSystemClipboard } from './services/clipboard';
 import { systemClock } from './services/clock';
 import { createSystemConfirm } from './services/confirm';
 import { createBrowserConfigFile } from './services/configFile';
-import { createSupabaseCloudConfigService } from './services/cloudConfigService';
+import { createHttpCloudConfigService } from './services/cloudConfigService';
+import { REQUEST_TIMEOUT_MS } from './services/http';
 import { createBrowserPageLocation } from './services/pageLocation';
+import { createBrowserRecoveryLink } from './services/recoveryLink';
 import { createBrowserServiceWorkerRegistrar } from './services/serviceWorker';
 import {
   createHiddenTabsStorage,
@@ -24,7 +26,6 @@ import {
   createTodoStorage,
   createTrackedStorage,
 } from './services/storage';
-import { REQUEST_TIMEOUT_MS, createSupabaseClient, readSupabaseSettings } from './services/supabaseClient';
 import { createTicker } from './services/ticker';
 import { createAuthView } from './ui/authView';
 import { createConfigView } from './ui/configView';
@@ -70,6 +71,27 @@ const FILE_KEYS: readonly string[] = [...CONFIG_KEYS, HIDDEN_TABS_STORAGE_KEY];
 
 /** Адрес service worker относительно страницы: кэширует оболочку приложения для работы без сети. */
 const SERVICE_WORKER_URL = 'sw.js';
+
+/** Адрес API локального сервера: относительный — тот же origin, что у страницы (localhost, адрес в сети, туннель). */
+const API_URL = '/api';
+
+/** Ключ сессии в localStorage: {token, expiresAt, user} — вход переживает перезагрузку страницы. */
+const SESSION_STORAGE_KEY = 'home-flow-session';
+
+/**
+ * Ключ, под которым прежний облачный сервис хранил свою сессию. Его сессии локальному серверу
+ * не подходят: ключ очищается при каждом запуске (идемпотентно), чтобы браузер не нёс лишнее.
+ */
+const LEGACY_SESSION_STORAGE_KEY = 'sb-othrgtwctiqpajoevqxn-auth-token';
+
+/** Убирает сессию прежнего облачного сервиса; недоступное хранилище — не ошибка запуска. */
+function removeLegacySession(): void {
+  try {
+    window.localStorage.removeItem(LEGACY_SESSION_STORAGE_KEY);
+  } catch {
+    // Хранилище недоступно: чистить нечего.
+  }
+}
 
 /**
  * Сигнал «данные изменились»: наблюдаемое хранилище сообщает о каждой успешной записи по ключу.
@@ -262,10 +284,10 @@ createConfigApp({
 }).start();
 
 /**
- * Аккаунт и облачная синхронизация (Supabase). Приложение всегда работает с хранилищем браузера,
- * облако — его зеркало: без аккаунта и без сети всё работает как раньше.
+ * Аккаунт и облачная синхронизация — через локальный сервер (server/index.ts). Приложение всегда
+ * работает с хранилищем браузера, сервер — его зеркало: без аккаунта и без сети всё работает как раньше.
  *
- * Ядро — createCloudSyncApp: сверяет данные браузера с облаком после входа и сохраняет изменения
+ * Ядро — createCloudSyncApp: сверяет данные браузера с сервером после входа и сохраняет изменения
  * с отсрочкой; окно и кнопка аккаунта — createAuthApp и ui/authView.ts; у обоих одно представление.
  * Только в браузере с поддержкой <dialog>: иначе приложение работает без аккаунта.
  */
@@ -276,11 +298,19 @@ function startAccountApps(): void {
     document.getElementById('account-status')?.setAttribute('hidden', '');
     return;
   }
+  removeLegacySession();
 
-  // Клиент и сервисы Supabase — реализации интерфейсов AuthService и CloudConfigService.
+  // Сервисы локального сервера — реализации интерфейсов AuthService и CloudConfigService.
   // Запрос, не получивший ответ за REQUEST_TIMEOUT_MS, прерывается и считается сетевой ошибкой.
-  const supabaseClient = createSupabaseClient(readSupabaseSettings(), { timeoutMs: REQUEST_TIMEOUT_MS });
-  const authService = createSupabaseAuthService(supabaseClient);
+  // Страница открыта по ссылке восстановления (#recovery=…) — сессия из неё читается при создании сервиса.
+  const recovery = createBrowserRecoveryLink().take();
+  const authService = createHttpAuthService({
+    storage: createBrowserSessionStorage(),
+    apiUrl: API_URL,
+    storageKey: SESSION_STORAGE_KEY,
+    timeoutMs: REQUEST_TIMEOUT_MS,
+    recovery,
+  });
   const authView = createAuthView({
     dialog,
     accountButton: getRequiredElement('account-button', HTMLButtonElement),
@@ -292,7 +322,13 @@ function startAccountApps(): void {
     storage: keyValueStorage,
     changes: storageChanges,
     auth: authService,
-    cloud: createSupabaseCloudConfigService(supabaseClient),
+    // Сервис конфигурации ходит с токеном сессии; ответ 401 удаляет её — подписанты получают signed-out.
+    cloud: createHttpCloudConfigService({
+      apiUrl: API_URL,
+      token: () => authService.token(),
+      onUnauthorized: () => authService.invalidate(),
+      timeoutMs: REQUEST_TIMEOUT_MS,
+    }),
     clock: systemClock,
     ticker: createTicker(),
     view: authView,
@@ -301,7 +337,7 @@ function startAccountApps(): void {
   createAuthApp({
     auth: authService,
     view: authView,
-    // Адрес страницы без параметров адреса и якоря: по нему ссылка из письма возвращает в приложение.
+    // Адрес страницы без параметров адреса и якоря: по нему ссылка восстановления возвращает в приложение.
     redirectUrl: `${window.location.origin}${window.location.pathname}`,
     retry: () => cloudSyncApp.retry(),
     // Пункт меню «Настроить вкладки» открывает окно настройки вкладок.

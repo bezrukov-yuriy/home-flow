@@ -5,14 +5,14 @@
   "type": "module",
   "description": "«Режим дня» — доска распорядка дня: ближайшее событие и сколько до него осталось",
   "engines": {
-    "node": "^20.19.0 || >=22.12.0"
+    "node": ">=24"
   },
   "scripts": {
     "dev": "vite",
-    "build": "tsc --noEmit && vite build",
+    "build": "tsc --noEmit && tsc -p tsconfig.server.json && vite build",
     "start": "npm run build && npm run serve",
-    "serve": "vite preview --port 4173 --strictPort",
-    "typecheck": "tsc --noEmit",
+    "serve": "node server/index.ts",
+    "typecheck": "tsc --noEmit && tsc -p tsconfig.server.json",
     "lint": "eslint .",
     "test": "vitest run",
     "test:watch": "vitest",
@@ -20,6 +20,7 @@
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",
+    "@types/express": "^5.0.3",
     "@types/node": "^26.6.12",
     "eslint": "^10.17.0",
     "happy-dom": "^21.0.4",
@@ -30,6 +31,6 @@
     "vitest": "^5.1.2"
   },
   "dependencies": {
-    "@supabase/supabase-js": "^2.121.0"
+    "express": "^5.3.0"
   }
 }

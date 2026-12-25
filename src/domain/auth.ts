@@ -5,7 +5,7 @@
 import { NO_NETWORK_MESSAGE } from './serviceError';
 import type { ServiceError } from './types';
 
-/** Минимальная длина пароля — стандартное требование Supabase. */
+/** Минимальная длина пароля — то же правило сервер применяет при регистрации и смене пароля. */
 export const MIN_PASSWORD_LENGTH = 6;
 
 /** Сообщения авторизации на русском языке. */
@@ -61,7 +61,7 @@ const MESSAGE_BY_CODE: Readonly<Record<string, string>> = {
   email_not_confirmed: AUTH_MESSAGES.emailNotConfirmed,
   email_address_invalid: AUTH_MESSAGES.invalidEmail,
   over_request_rate_limit: AUTH_MESSAGES.rateLimited,
-  // Встроенная почтовая служба Supabase ограничивает число писем: подтверждение регистрации и сброс пароля.
+  // Код лимита отправки писем знакомого вида: оставлен, чтобы такой ответ переводился тем же текстом.
   over_email_send_rate_limit: AUTH_MESSAGES.rateLimited,
 };
 

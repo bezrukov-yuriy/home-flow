@@ -189,22 +189,36 @@ describe('public/sw.js', () => {
     expect(worker.claim).toHaveBeenCalledTimes(1);
   });
 
-  it('fetch: ignores non-GET and cross-origin requests', async () => {
+  it('fetch: a non-GET request is left to the browser', async () => {
     const worker = startWorker();
 
     await expect(worker.fetch({ method: 'POST', url: PAGE })).resolves.toBeUndefined();
-    await expect(worker.fetch({ method: 'GET', url: 'https://other.test/x.png' })).resolves.toBeUndefined();
 
     expect(worker.fetchMock).not.toHaveBeenCalled();
   });
 
-  it('fetch: requests to the Supabase cloud go straight to the network and are never cached', async () => {
+  it('fetch: API requests of the same origin go straight to the network and are never cached', async () => {
     const worker = startWorker();
-    const cloud = 'https://abcdefghijklmnop.supabase.co';
+    await worker.install();
+    const cachedBefore = store(worker)?.entries.size ?? 0;
 
-    await expect(worker.fetch({ method: 'GET', url: `${cloud}/auth/v1/user` })).resolves.toBeUndefined();
-    await expect(worker.fetch({ method: 'GET', url: `${cloud}/rest/v1/user_configs?select=config` })).resolves.toBeUndefined();
-    await expect(worker.fetch({ method: 'POST', url: `${cloud}/rest/v1/user_configs` })).resolves.toBeUndefined();
+    // Приложение лежит в подкаталоге, API — в корне того же origin.
+    await expect(worker.fetch({ method: 'GET', url: `${ORIGIN}/api/auth/session` })).resolves.toBeUndefined();
+    await expect(worker.fetch({ method: 'GET', url: `${ORIGIN}/api/users/user-alice/config` })).resolves.toBeUndefined();
+    await expect(worker.fetch({ method: 'POST', url: `${ORIGIN}/api/auth/login` })).resolves.toBeUndefined();
+    await expect(worker.fetch({ method: 'PUT', url: `${ORIGIN}/api/users/user-alice/config` })).resolves.toBeUndefined();
+
+    // Скачивалась только оболочка (при установке); ответ API в кэш не попал.
+    expect(worker.fetchMock).toHaveBeenCalledTimes(SHELL.length);
+    expect(store(worker)?.entries.size).toBe(cachedBefore);
+    expect([...(store(worker)?.entries.keys() ?? [])].some((key) => new URL(key).pathname.startsWith('/api/'))).toBe(false);
+  });
+
+  it('fetch: requests to other origins are left to the network and are never cached', async () => {
+    const worker = startWorker();
+
+    await expect(worker.fetch({ method: 'GET', url: 'https://other.test/x.png' })).resolves.toBeUndefined();
+    await expect(worker.fetch({ method: 'POST', url: 'https://other.test/api/auth/login' })).resolves.toBeUndefined();
 
     expect(worker.fetchMock).not.toHaveBeenCalled();
     expect(worker.caches.open).not.toHaveBeenCalled();
