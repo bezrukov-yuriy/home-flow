@@ -35,6 +35,14 @@ function emitIndexCopy(): Plugin {
 export default defineConfig({
   appType: 'mpa',
   base: './',
+  // Кроме localhost и IP-адресов Vite отвечает только на перечисленные имена
+  // хостов (защита от DNS rebinding). Имя туннеля случайное
+  // (например, https://amber-squid-0478.a.tuna.free), поэтому разрешён весь
+  // домен tuna.free вместе с поддоменами. preview.allowedHosts по умолчанию
+  // наследует это значение — работает и `npm run dev`, и `npm run serve`.
+  server: {
+    allowedHosts: ['.tuna.free'],
+  },
   plugins: [viteSingleFile(), emitIndexCopy()],
   build: {
     rollupOptions: {
