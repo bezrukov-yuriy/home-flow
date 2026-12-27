@@ -13,6 +13,8 @@
 import { syncStatusLabel } from '../domain/cloudSync';
 import type { AuthUser, SyncStatus } from '../domain/types';
 import type { CloudSyncView, SyncChoice } from './cloudSyncView';
+import { createIcon } from './icons';
+import type { IconName } from './icons';
 import { createPopup } from './popup';
 
 /** Режим окна аккаунта. */
@@ -129,13 +131,13 @@ export const AUTH_MODES: Readonly<Record<AuthMode, AuthModeSpec>> = {
   },
 };
 
-/** Значок индикатора по статусу синхронизации; полный текст — во всплывающем блоке и для программ чтения с экрана. */
-const STATUS_GLYPHS: Readonly<Record<SyncStatus, string>> = {
-  idle: '☁',
-  syncing: '⟳',
-  synced: '✓',
-  error: '⚠',
-  offline: '⚠',
+/** Иконка индикатора по статусу синхронизации; полный текст — во всплывающем блоке и для программ чтения с экрана. Имя иконки дублируется в data-icon. */
+const STATUS_ICONS: Readonly<Record<SyncStatus, IconName>> = {
+  idle: 'cloud',
+  syncing: 'refresh-cw',
+  synced: 'check',
+  error: 'triangle-exclamation-point',
+  offline: 'triangle-exclamation-point',
 };
 
 /** Элементы представления — корни из разметки страницы; прочие находятся по id внутри них. */
@@ -214,6 +216,7 @@ export function createAuthView(elements: AuthViewElements): AuthView {
   const loading = required(dialog, '#auth-loading', HTMLElement);
   const loadingText = required(dialog, '#auth-loading-text', HTMLElement);
   const closeButton = required(dialog, '#auth-close', HTMLButtonElement);
+  const doc = dialog.ownerDocument;
 
   let user: AuthUser | null = null;
   let status: SyncStatus = 'idle';
@@ -264,11 +267,13 @@ export function createAuthView(elements: AuthViewElements): AuthView {
 
   /**
    * Показывает или прячет пароль в поле («глазок»): тип поля, состояние кнопки и её имя —
-   * действие, которое она выполнит. Состояние и значок читаются из aria-pressed.
+   * действие, которое она выполнит. Состояние читается из aria-pressed; значок — открытый
+   * глаз (пароль скрыт) или перечёркнутый (пароль виден).
    */
   function setPasswordVisible(visible: boolean): void {
     passwordInput.type = visible ? 'text' : 'password';
     passwordToggle.setAttribute('aria-pressed', String(visible));
+    passwordToggle.replaceChildren(createIcon(doc, visible ? 'eye-off' : 'eye'));
     const label = visible ? 'Скрыть пароль' : 'Показать пароль';
     passwordToggle.setAttribute('aria-label', label);
     passwordToggle.title = label;
@@ -296,7 +301,10 @@ export function createAuthView(elements: AuthViewElements): AuthView {
    */
   function renderStatus(): void {
     const text = statusText();
-    statusIcon.textContent = user === null ? '' : (STATUS_GLYPHS[status] ?? '');
+    const icon: IconName | null = user === null ? null : STATUS_ICONS[status];
+    // Иконки нет без аккаунта (индикатор скрыт); иначе она одна внутри значка.
+    statusIcon.replaceChildren(...(icon === null ? [] : [createIcon(doc, icon)]));
+    statusIcon.dataset['icon'] = icon ?? '';
     statusLabel.textContent = text;
     statusToggle.setAttribute('aria-label', text);
     statusPopupText.textContent = text;

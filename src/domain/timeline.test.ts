@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { buildTimeline } from './timeline';
+import { buildTimeline, splitTimeline, STARTED_WINDOW_MS, startedEvent, startedMessage } from './timeline';
 import type { ScheduleEvent, TimelineEntry } from './types';
 
 function makeEvent(line: number, hour: number, minute: number): ScheduleEvent {
@@ -144,5 +144,92 @@ describe('buildTimeline', () => {
       expect(e.at.getSeconds()).toBe(0);
       expect(e.at.getMilliseconds()).toBe(0);
     }
+  });
+});
+
+describe('startedEvent', () => {
+  const morning = new Date(2026, 11, 15, 8, 59, 0);
+  const next = buildTimeline([makeEvent(1, 9, 0)], morning).next;
+
+  it('reports the event that was next once its time has come', () => {
+    // Отрисовка на границе минуты приходит со запасом 100 мс после наступления.
+    const started = startedEvent(next, new Date(2026, 11, 15, 9, 0, 0, 100));
+
+    expect(started?.id).toBe('line-1');
+    expect(started?.label).toBe('event');
+  });
+
+  it('reports nothing while the event is still ahead', () => {
+    expect(startedEvent(next, morning)).toBeNull();
+    expect(startedEvent(next, new Date(2026, 11, 15, 8, 59, 59, 999))).toBeNull();
+  });
+
+  it('reports nothing when there was no next event', () => {
+    expect(startedEvent(null, new Date(2026, 11, 15, 9, 0, 0, 100))).toBeNull();
+  });
+
+  it('reports nothing when the event started long ago: the page slept past the window', () => {
+    expect(startedEvent(next, new Date(2026, 11, 15, 9, 1, 59, 999))).not.toBeNull();
+    expect(startedEvent(next, new Date(2026, 11, 15, 9, 2, 0, 0))).toBeNull();
+    expect(startedEvent(next, new Date(2026, 11, 15, 12, 0, 0))).toBeNull();
+  });
+
+  it('the window is two minutes', () => {
+    expect(STARTED_WINDOW_MS).toBe(120_000);
+  });
+});
+
+describe('startedMessage', () => {
+  it('names the event', () => {
+    expect(startedMessage({ ...makeEvent(1, 9, 0), label: 'встать' })).toBe('Началось: встать');
+  });
+});
+
+describe('splitTimeline', () => {
+  it('splits the day into upcoming events and past ones; the upcoming part equals buildTimeline', () => {
+    const now = new Date(2026, 11, 15, 12, 0, 0);
+    const events = [makeEvent(1, 9, 0), makeEvent(2, 13, 0), makeEvent(3, 21, 0)];
+
+    const split = splitTimeline(events, now);
+
+    expect(split.upcoming).toEqual(buildTimeline(events, now));
+    expect(split.upcoming.entries.map((entry) => entry.event.line)).toEqual([2, 3]);
+    expect(split.past.map((entry) => entry.event.line)).toEqual([1]);
+    expect(split.past[0]?.at.getTime()).toBe(new Date(2026, 11, 15, 9, 0, 0).getTime());
+  });
+
+  it('lists past events from the most recent to the earliest; the same-time events keep the line order', () => {
+    const now = new Date(2026, 11, 15, 15, 0, 0);
+    const events = [makeEvent(1, 8, 0), makeEvent(2, 14, 0), makeEvent(3, 9, 30), makeEvent(4, 14, 0), makeEvent(5, 18, 0)];
+
+    const split = splitTimeline(events, now);
+
+    expect(split.past.map((entry) => entry.event.line)).toEqual([2, 4, 3, 1]);
+    expect(split.upcoming.entries.map((entry) => entry.event.line)).toEqual([5]);
+  });
+
+  it('in the morning nothing is past; after the last event everything is past and the upcoming list is empty', () => {
+    const events = [makeEvent(1, 9, 0), makeEvent(2, 13, 0)];
+
+    expect(splitTimeline(events, new Date(2026, 11, 15, 6, 0, 0)).past).toEqual([]);
+
+    const evening = splitTimeline(events, new Date(2026, 11, 15, 21, 0, 0));
+    expect(evening.upcoming).toEqual({ entries: [], next: null });
+    expect(evening.past.map((entry) => entry.event.line)).toEqual([2, 1]);
+  });
+
+  it('an event that has just begun is still upcoming, not past', () => {
+    const events = [makeEvent(1, 9, 0)];
+
+    const split = splitTimeline(events, new Date(2026, 11, 15, 9, 0, 0, 0));
+
+    expect(split.upcoming.entries.length).toBe(1);
+    expect(split.past).toEqual([]);
+  });
+
+  it('does not change the events array', () => {
+    const events = [makeEvent(1, 9, 0)];
+    splitTimeline(events, new Date(2026, 11, 15, 12));
+    expect(events.length).toBe(1);
   });
 });

@@ -14,6 +14,57 @@
     { "src": "icons/icon.svg", "sizes": "any", "type": "image/svg+xml" },
     { "src": "icons/icon-192.png", "sizes": "192x192", "type": "image/png" },
     { "src": "icons/icon-512.png", "sizes": "512x512", "type": "image/png" },
-    { "src": "icons/icon-maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+    { "src": "icons/icon-maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" },
+    { "src": "icons/apple-touch-icon.png", "sizes": "180x180", "type": "image/png" }
+  ],
+  "shortcuts": [
+    {
+      "name": "Задачи",
+      "short_name": "Задачи",
+      "url": "./?tab=todo",
+      "icons": [{ "src": "icons/shortcut-todo-96.png", "sizes": "96x96", "type": "image/png" }]
+    },
+    {
+      "name": "Ежедневные задачи",
+      "short_name": "Ежедневные",
+      "url": "./?tab=daily",
+      "icons": [{ "src": "icons/shortcut-daily-96.png", "sizes": "96x96", "type": "image/png" }]
+    },
+    {
+      "name": "Покупки",
+      "short_name": "Покупки",
+      "url": "./?tab=shopping",
+      "icons": [{ "src": "icons/shortcut-shopping-96.png", "sizes": "96x96", "type": "image/png" }]
+    }
+  ],
+  "screenshots": [
+    {
+      "src": "screenshots/schedule-wide.png",
+      "sizes": "1280x800",
+      "type": "image/png",
+      "form_factor": "wide",
+      "label": "Режим дня: ближайшее событие и отсчёт до него"
+    },
+    {
+      "src": "screenshots/shopping-wide.png",
+      "sizes": "1280x800",
+      "type": "image/png",
+      "form_factor": "wide",
+      "label": "Покупки по группам"
+    },
+    {
+      "src": "screenshots/schedule-narrow.png",
+      "sizes": "780x1688",
+      "type": "image/png",
+      "form_factor": "narrow",
+      "label": "Режим дня на телефоне"
+    },
+    {
+      "src": "screenshots/todo-narrow.png",
+      "sizes": "780x1688",
+      "type": "image/png",
+      "form_factor": "narrow",
+      "label": "Список задач на телефоне"
+    }
   ]
 }

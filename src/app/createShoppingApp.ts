@@ -3,6 +3,7 @@ import {
   keepShoppingChecks,
   parseShopping,
   parseStoredShopping,
+  removeShoppingLine,
   replaceShoppingLine,
   serializeShopping,
   setAllShoppingChecks,
@@ -14,6 +15,7 @@ import {
 import type { ClipboardWriter } from '../services/clipboard';
 import type { ShoppingStorage } from '../services/storage';
 import type { ShoppingView } from '../ui/shoppingView';
+import type { Undo } from './createUndo';
 import { isToggleClick } from './toggleClick';
 
 /** Сообщения о копировании списка покупок в буфер обмена. */
@@ -42,10 +44,39 @@ export interface ShoppingAppDependencies {
    * Кнопка «Скопировать некупленное»: клик записывает в буфер обмена текст неотмеченных продуктов.
    */
   readonly copyButton: HTMLButtonElement;
+  /**
+   * Кнопка «Очистить купленное»: убирает из списка отмеченные продукты; доступна, только
+   * когда есть отмеченные. Без неё очистки нет — как в прежней разметке.
+   */
+  readonly clearCheckedButton?: HTMLButtonElement;
   readonly storage: ShoppingStorage;
   /** Буфер обмена: в него записывается список некупленных продуктов. */
   readonly clipboard: ClipboardWriter;
   readonly view: ShoppingView;
+  /** Отмена последнего разрушающего действия; без неё удаление не отменяется. */
+  readonly undo?: Undo;
+}
+
+/** Тексты тоста отмены для действий над всем списком. */
+export const UNDO_LABELS = {
+  /** «Выделить все»: отмечены все продукты. */
+  allChecked: 'Все продукты отмечены',
+  /** «Снять выделение»: сняты все отметки. */
+  allUnchecked: 'Все отметки сняты',
+  /** «Очистить купленное». */
+  checkedCleared: 'Купленные продукты убраны',
+} as const;
+
+/** Текст тоста отмены после удаления одного продукта. */
+export function deletedProductLabel(name: string): string {
+  return `Продукт удалён: ${name}`;
+}
+
+/** Снимок списка для отмены: продукты, проблемные строки и текст поля — всё, что меняет действие. */
+interface ShoppingSnapshot {
+  readonly items: readonly ShoppingEntry[];
+  readonly issues: readonly ShoppingIssue[];
+  readonly text: string;
 }
 
 /** Приложение списка покупок. */
@@ -64,6 +95,8 @@ export interface ShoppingApp {
 /** Создаёт приложение списка покупок. */
 export function createShoppingApp(deps: ShoppingAppDependencies): ShoppingApp {
   let started = false;
+  /** Номер запуска: восстановление после отмены не возвращает прежний список, если с тех пор приложение перезапускалось (например, загрузили конфигурацию). */
+  let epoch = 0;
   let items: readonly ShoppingEntry[] = [];
   let issues: readonly ShoppingIssue[] = [];
   /** Текст последней успешной записи в хранилище. */
@@ -74,6 +107,8 @@ export function createShoppingApp(deps: ShoppingAppDependencies): ShoppingApp {
   let listListener: ((event: Event) => void) | null = null;
   let selectAllListener: (() => void) | null = null;
   let copyListener: (() => void) | null = null;
+  let clearCheckedListener: (() => void) | null = null;
+  let dblClickListener: ((event: MouseEvent) => void) | null = null;
 
   function persist(): void {
     const text = serializeShopping(items);
@@ -104,6 +139,7 @@ export function createShoppingApp(deps: ShoppingAppDependencies): ShoppingApp {
 
   /** Текст поля → список: правка любой строки меняет и список, и хранилище. */
   function edit(): void {
+
     const result = parseShopping(deps.input.value);
     items = keepShoppingChecks(result.entries, items);
     issues = result.issues;
@@ -154,18 +190,129 @@ export function createShoppingApp(deps: ShoppingAppDependencies): ShoppingApp {
     persist();
   }
 
+  /** Снимок состояния до разрушающего действия. */
+  function snapshot(): ShoppingSnapshot {
+    return { items, issues, text: deps.input.value };
+  }
+
+  /**
+   * Возвращает список, каким он был до разрушающего действия: продукты, проблемные строки
+   * и текст поля, — тем же путём, что и действие пользователя: запись в наблюдаемое хранилище
+   * и отрисовка. Ничего не делает, если с тех пор приложение перезапускалось или остановлено.
+   */
+  function restoreSnapshot(previous: ShoppingSnapshot, snapshotEpoch: number): void {
+    if (!started || snapshotEpoch !== epoch) {
+      return;
+    }
+    items = previous.items;
+    issues = previous.issues;
+    deps.input.value = previous.text;
+    persist();
+    render();
+  }
+
+  /** Запоминает разрушенное состояние для отмены, если отмена подключена. */
+  function offerUndo(label: string, restore: () => void): void {
+    deps.undo?.push({ label, restore });
+  }
+
   /**
    * «Выделить все»: отметка «куплено» у всех продуктов — или снятие отметки со всех.
    * Текст поля не меняется; если менять нечего (в том числе список пуст), ничего не происходит.
+   * Действие можно отменить из тоста.
    */
   function setAllChecks(check: boolean): void {
     const next = setAllShoppingChecks(items, check);
     if (next === items) {
       return;
     }
+    const previous = snapshot();
+    const snapshotEpoch = epoch;
     items = next;
     persist();
     render();
+    offerUndo(check ? UNDO_LABELS.allChecked : UNDO_LABELS.allUnchecked, () => restoreSnapshot(previous, snapshotEpoch));
+  }
+
+  /** Новый текст поля — тот же путь, что и ввод пользователя: список и хранилище пересобираются из текста. */
+  function applyText(text: string): void {
+    deps.input.value = text;
+    edit();
+  }
+
+  /**
+   * Удаляет продукт: его строка уходит из текста поля, список пересобирается, как при вводе.
+   * Действие можно отменить из тоста. Фокус был в списке — он переходит на флажок продукта,
+   * занявшего место удалённого (следующей строки), а если удалили последнюю строку, — предыдущей;
+   * когда продуктов не осталось, — в поле списка.
+   */
+  function remove(target: ShoppingEntry): void {
+    const current = currentAt(target);
+    if (current === null) {
+      return;
+    }
+    const doc = deps.list.ownerDocument;
+    const active = doc.activeElement;
+    const hadFocus = active !== null && deps.list.contains(active);
+    const previous = snapshot();
+    const snapshotEpoch = epoch;
+    applyText(removeShoppingLine(deps.input.value, current.line));
+    offerUndo(deletedProductLabel(current.name), () => restoreSnapshot(previous, snapshotEpoch));
+    if (hadFocus) {
+      // Список уже пересобран: на месте удалённой строки — следующая, если она была.
+      const neighbor =
+        items.find((item) => item.line === current.line) ?? items.find((item) => item.line === current.line - 1);
+      if (neighbor === undefined) {
+        deps.input.focus();
+      }
+      else {
+        deps.view.focusCheck(neighbor);
+      }
+    }
+  }
+
+  /** Новые единицы в строке списка: меняют продукт, его строку в поле и хранилище. Список не перерисовывается. */
+  function setUnit(target: ShoppingEntry, unit: string): void {
+    const current = currentAt(target);
+    if (current === null) {
+      return;
+    }
+    const update = updateShoppingItem(items, current, { unit });
+    if (update === null) {
+      return;
+    }
+    items = update.items;
+    deps.input.value = replaceShoppingLine(deps.input.value, current.line, shoppingText([update.item]));
+    persist();
+  }
+
+  /** Переименование продукта: строка поля переписывается с новым названием, список пересобирается, как при вводе. */
+  function rename(target: ShoppingEntry, name: string): void {
+    const current = currentAt(target);
+    if (current === null) {
+      return;
+    }
+    applyText(replaceShoppingLine(deps.input.value, current.line, shoppingText([{ ...current, name }])));
+  }
+
+  /**
+   * «Очистить купленное»: убирает из списка продукты с отметкой «куплено»; текст поля —
+   * без их строк. Ничего не происходит, когда отмеченных нет. Действие можно отменить из тоста.
+   */
+  function clearChecked(): void {
+    if (!items.some((item) => item.check)) {
+      return;
+    }
+    const previous = snapshot();
+    const snapshotEpoch = epoch;
+    // Строки убираются снизу вверх, чтобы номера остальных не сдвигались.
+    let text = deps.input.value;
+    const lines = items.filter((item) => item.check).map((item) => item.line).sort((a, b) => b - a);
+    for (const line of lines) {
+      text = removeShoppingLine(text, line);
+    }
+    applyText(text);
+    offerUndo(UNDO_LABELS.checkedCleared, () => restoreSnapshot(previous, snapshotEpoch));
   }
 
   /**
@@ -195,10 +342,22 @@ export function createShoppingApp(deps: ShoppingAppDependencies): ShoppingApp {
       return;
     }
     if (event.type === 'click') {
+      // «Удалить» в строке — до всех проверок клика: кнопка действует и после двойного щелчка.
+      if (deps.view.isDeleteAction(target)) {
+        const hit = deps.view.itemFor(target);
+        if (hit !== null) {
+          remove(hit);
+        }
+        return;
+      }
       // Флажок с названием — метка: браузер сам переключает флажок и присылает change.
       // Клик, который не должен отмечать продукт (повторный клик двойного щелчка,
-      // клик, завершающий выделение текста), отменяет это переключение.
-      if (target.closest('.purchase-toggle') !== null && !isToggleClick(event, deps.list)) {
+      // клик, завершающий выделение текста), отменяет это переключение. То же — пока
+      // правится название: клик по полю правки (оно внутри метки) продукт не отмечает.
+      if (
+        target.closest('.purchase-toggle') !== null &&
+        (deps.view.isRenaming() || !isToggleClick(event, deps.list))
+      ) {
         event.preventDefault();
       }
       return;
@@ -220,6 +379,9 @@ export function createShoppingApp(deps: ShoppingAppDependencies): ShoppingApp {
         setCount(hit, value);
       }
     }
+    else if (event.type === 'change' && target.classList.contains('purchase-unit')) {
+      setUnit(hit, target.value.trim());
+    }
   }
 
   const app: ShoppingApp = {
@@ -228,6 +390,7 @@ export function createShoppingApp(deps: ShoppingAppDependencies): ShoppingApp {
         return;
       }
       started = true;
+      epoch += 1;
 
       restore();
 
@@ -257,6 +420,29 @@ export function createShoppingApp(deps: ShoppingAppDependencies): ShoppingApp {
       };
       deps.copyButton.addEventListener('click', copyListener);
 
+      // Двойной щелчок по названию открывает правку; Enter и потеря фокуса сохраняют название.
+      dblClickListener = (event) => {
+        if (deps.view.isRenaming() || !deps.view.isName(event.target)) {
+          return;
+        }
+        const hit = deps.view.itemFor(event.target);
+        if (hit !== null) {
+          deps.view.beginRename(hit);
+        }
+      };
+      deps.list.addEventListener('dblclick', dblClickListener);
+      deps.view.onRename((target, name) => {
+        rename(target, name);
+      });
+
+      // Отмеченные продукты уходят из списка — с отменой из тоста.
+      if (deps.clearCheckedButton !== undefined) {
+        clearCheckedListener = () => {
+          clearChecked();
+        };
+        deps.clearCheckedButton.addEventListener('click', clearCheckedListener);
+      }
+
       render();
     },
     stop() {
@@ -278,6 +464,16 @@ export function createShoppingApp(deps: ShoppingAppDependencies): ShoppingApp {
       if (copyListener !== null) {
         deps.copyButton.removeEventListener('click', copyListener);
         copyListener = null;
+      }
+
+      if (clearCheckedListener !== null && deps.clearCheckedButton !== undefined) {
+        deps.clearCheckedButton.removeEventListener('click', clearCheckedListener);
+        clearCheckedListener = null;
+      }
+
+      if (dblClickListener !== null) {
+        deps.list.removeEventListener('dblclick', dblClickListener);
+        dblClickListener = null;
       }
 
       if (listListener !== null) {

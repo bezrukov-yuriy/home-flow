@@ -13,6 +13,7 @@ const CACHE = 'home-flow-v1';
 
 // Оболочка приложения: service worker скачивает её при установке и хранит в кэше.
 // Адреса относительные — от каталога service worker, поэтому приложение работает из любого подкаталога.
+// Снимки из манифеста (screenshots/) сюда не входят: браузеру они нужны один раз — при установке.
 const PRECACHE = [
   './',
   './index.html',
@@ -23,6 +24,9 @@ const PRECACHE = [
   './icons/icon-512.png',
   './icons/icon-maskable-512.png',
   './icons/apple-touch-icon.png',
+  './icons/shortcut-todo-96.png',
+  './icons/shortcut-daily-96.png',
+  './icons/shortcut-shopping-96.png',
 ];
 
 self.addEventListener('install', (event) => {

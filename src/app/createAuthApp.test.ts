@@ -66,7 +66,7 @@ class FakeAuthService implements AuthService {
 /** Разметка настоящей страницы: <main> с кнопкой аккаунта и <dialog> — окно аккаунта. */
 function loadPageMarkup(): void {
   const html = readFileSync('plan.html', 'utf8');
-  const main = /<main>[\s\S]*<\/main>/.exec(html)?.[0] ?? '';
+  const main = /<main[\s\S]*<\/main>/.exec(html)?.[0] ?? '';
   const dialog = /<dialog[\s\S]*<\/dialog>/.exec(html)?.[0] ?? '';
   document.body.innerHTML = main + dialog;
 }

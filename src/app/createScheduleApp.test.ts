@@ -1,10 +1,14 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { Mock } from 'vitest';
+import type { ToastMessage } from '../ui/toastView';
 import type { ScheduleApp, ScheduleAppDependencies } from './createScheduleApp';
 import { createScheduleApp } from './createScheduleApp';
 import type { VisibilitySource } from '../services/visibility';
 import type { Clock } from '../services/clock';
 import type { Ticker } from '../services/ticker';
 import type { ParseIssue, Timeline } from '../domain/types';
+import type { PastEvent } from '../domain/timeline';
+import { formatTime } from '../domain/schedule';
 
 class FakeClock implements Clock {
   current: Date;
@@ -319,5 +323,180 @@ describe('createScheduleApp', () => {
     textarea.dispatchEvent(new Event('input'));
 
     expect(viewRenderMock.mock.calls.length).toBe(initialCallCount + 1);
+  });
+});
+
+describe('createScheduleApp: event started toast', () => {
+  let clock: FakeClock;
+  let ticker: RecordingTicker;
+  let input: HTMLTextAreaElement;
+  let stored: string;
+  let show: Mock<(message: ToastMessage) => void>;
+  let app: ScheduleApp;
+
+  const type = (value: string): void => {
+    input.value = value;
+    input.dispatchEvent(new Event('input'));
+  };
+
+  /** Граница минуты на 100 мс позже наступления — как приходит настоящий тик. */
+  const at = (hour: number, minute: number): Date => new Date(2026, 11, 15, hour, minute, 0, 100);
+
+  function startApp(withToast: boolean): ScheduleApp {
+    const deps: ScheduleAppDependencies = {
+      input,
+      storage: { load: () => stored, save: () => true },
+      clock,
+      ticker,
+      view: { render: () => undefined, setStorageWarning: () => undefined },
+    };
+    const created = createScheduleApp(withToast ? { ...deps, toast: { show } } : deps);
+    created.start();
+    return created;
+  }
+
+  beforeEach(() => {
+    clock = new FakeClock(new Date(2026, 11, 15, 8, 59, 0));
+    ticker = new RecordingTicker();
+    input = document.createElement('textarea');
+    stored = '🌅 09:00 встать';
+    show = vi.fn<(message: ToastMessage) => void>();
+    app = startApp(true);
+  });
+
+  afterEach(() => {
+    app.stop();
+  });
+
+  it('announces the next event once its time has come on the minute tick', () => {
+    expect(show).not.toHaveBeenCalled();
+
+    clock.current = at(9, 0);
+    ticker.fire();
+
+    expect(show).toHaveBeenCalledTimes(1);
+    expect(show).toHaveBeenCalledWith({ text: 'Началось: встать' });
+  });
+
+  it('announces nothing while the event is still ahead', () => {
+    clock.current = new Date(2026, 11, 15, 8, 59, 59, 900);
+    ticker.fire();
+
+    expect(show).not.toHaveBeenCalled();
+  });
+
+  it('announces nothing at start, even for an event that has just begun', () => {
+    app.stop();
+    clock.current = new Date(2026, 11, 15, 9, 0, 0, 50);
+
+    app = startApp(true);
+
+    expect(show).not.toHaveBeenCalled();
+  });
+
+  it('announces every event once and then falls silent', () => {
+    app.stop();
+    stored = '🌅 09:00 встать\n🍽 09:05 обед';
+    app = startApp(true);
+
+    clock.current = at(9, 0);
+    ticker.fire();
+    expect(show).toHaveBeenCalledTimes(1);
+    expect(show).toHaveBeenLastCalledWith({ text: 'Началось: встать' });
+
+    clock.current = at(9, 5);
+    ticker.fire();
+    expect(show).toHaveBeenCalledTimes(2);
+    expect(show).toHaveBeenLastCalledWith({ text: 'Началось: обед' });
+
+    clock.current = at(9, 6);
+    ticker.fire();
+    expect(show).toHaveBeenCalledTimes(2);
+  });
+
+  it('does not announce an event removed before its time', () => {
+    type('🌙 21:00 спать');
+
+    clock.current = at(9, 0);
+    ticker.fire();
+
+    expect(show).not.toHaveBeenCalled();
+  });
+
+  it('a returning page announces an event that began within the window, but not one long past', () => {
+    clock.current = new Date(2026, 11, 15, 9, 1, 30, 0);
+    app.refresh();
+    expect(show).toHaveBeenCalledTimes(1);
+
+    app.stop();
+    clock.current = new Date(2026, 11, 15, 8, 59, 0);
+    app = startApp(true);
+    clock.current = new Date(2026, 11, 15, 9, 10, 0, 0);
+    app.refresh();
+    expect(show).toHaveBeenCalledTimes(1);
+  });
+
+  it('after a restart nothing is announced for an event that passed meanwhile', () => {
+    app.stop();
+    clock.current = at(9, 0);
+
+    app = startApp(true);
+    expect(show).not.toHaveBeenCalled();
+
+    clock.current = at(9, 1);
+    ticker.fire();
+    expect(show).not.toHaveBeenCalled();
+  });
+
+  it('works without toasts', () => {
+    app.stop();
+
+    app = startApp(false);
+    clock.current = at(9, 0);
+    expect(() => ticker.fire()).not.toThrow();
+    expect(show).not.toHaveBeenCalled();
+  });
+});
+
+describe('createScheduleApp: past events', () => {
+  let clock: FakeClock;
+  let viewRender: Mock<(timeline: Timeline, issues: readonly ParseIssue[], past?: readonly PastEvent[]) => void>;
+  let app: ScheduleApp;
+
+  beforeEach(() => {
+    clock = new FakeClock(new Date(2026, 11, 15, 14, 0, 0));
+    viewRender = vi.fn<(timeline: Timeline, issues: readonly ParseIssue[], past?: readonly PastEvent[]) => void>();
+    app = createScheduleApp({
+      input: document.createElement('textarea'),
+      storage: { load: () => '🌅 09:00 встать\n🍽 13:00 обед\n🌙 21:00 спать', save: () => true },
+      clock,
+      ticker: new RecordingTicker(),
+      view: { render: viewRender, setStorageWarning: () => undefined },
+    });
+    app.start();
+  });
+
+  afterEach(() => {
+    app.stop();
+  });
+
+  it('renders upcoming events with the past ones of today as the third argument, most recent first', () => {
+    const [timeline, issues, past] = viewRender.mock.calls.at(-1) ?? [];
+
+    expect(issues).toEqual([]);
+    expect(timeline?.entries.map((entry) => entry.event.label)).toEqual(['спать']);
+    expect(past?.map((entry) => [entry.event.label, formatTime(entry.event.time)])).toEqual([
+      ['обед', '13:00'],
+      ['встать', '09:00'],
+    ]);
+  });
+
+  it('as time passes an event moves from the upcoming list to the past block', () => {
+    clock.current = new Date(2026, 11, 15, 21, 0, 0, 100);
+    app.refresh();
+
+    const [timeline, , past] = viewRender.mock.calls.at(-1) ?? [];
+    expect(timeline?.entries).toEqual([]);
+    expect(past?.map((entry) => entry.event.label)).toEqual(['спать', 'обед', 'встать']);
   });
 });

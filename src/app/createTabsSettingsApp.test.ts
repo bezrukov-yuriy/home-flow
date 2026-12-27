@@ -16,7 +16,7 @@ const TAB_IDS: readonly string[] = ['schedule', 'todo', 'daily', 'shopping'];
 function loadPageMarkup(): void {
   // В happy-dom import.meta.url — не файловый адрес, путь берётся от корня проекта.
   const html = readFileSync('plan.html', 'utf8');
-  const main = /<main>[\s\S]*<\/main>/.exec(html)?.[0] ?? '';
+  const main = /<main[\s\S]*<\/main>/.exec(html)?.[0] ?? '';
   const dialog = /<dialog id="tabs-dialog"[\s\S]*?<\/dialog>/.exec(html)?.[0] ?? '';
   document.body.innerHTML = main + dialog;
 }

@@ -1,7 +1,8 @@
+import { readFileSync } from 'node:fs';
 import { afterEach, describe, expect, it } from 'vitest';
-import type { DayScheduleViewElements } from './dayScheduleView';
+import type { DayScheduleView, DayScheduleViewElements } from './dayScheduleView';
 import { createDayScheduleView } from './dayScheduleView';
-import { buildTimeline } from '../domain/timeline';
+import { buildTimeline, splitTimeline } from '../domain/timeline';
 import { parseSchedule } from '../domain/schedule';
 import { formatTime } from '../domain/schedule';
 
@@ -205,5 +206,200 @@ describe('createDayScheduleView', () => {
     expect(elements.storageWarning.hidden).toBe(false);
     view.setStorageWarning(false);
     expect(elements.storageWarning.hidden).toBe(true);
+  });
+});
+
+describe('createDayScheduleView: empty state', () => {
+  afterEach(() => {
+    document.body.innerHTML = '';
+  });
+
+  it('shows the empty-state message when nothing is left for today and hides it with an event', () => {
+    const elements = makeElements();
+    const emptyState = document.createElement('p');
+    emptyState.className = 'empty-state';
+    emptyState.hidden = true;
+    document.body.append(elements.list);
+    elements.list.after(emptyState);
+    const view = createDayScheduleView({ ...elements, emptyState });
+    const events = parseSchedule('🌅 09:00 встать').events;
+
+    // 13:00: событие прошло — до конца суток событий нет.
+    view.render(buildTimeline(events, new Date(2026, 11, 15, 13)), []);
+    expect(emptyState.hidden).toBe(false);
+    expect(elements.list.children.length).toBe(0);
+    expect(elements.list.nextElementSibling).toBe(emptyState);
+
+    // 08:00: событие впереди.
+    view.render(buildTimeline(events, FIXTURE_DATE), []);
+    expect(emptyState.hidden).toBe(true);
+    expect(elements.list.children.length).toBe(1);
+
+    view.render(buildTimeline(events, new Date(2026, 11, 15, 13)), []);
+    expect(emptyState.hidden).toBe(false);
+  });
+
+  it('works without the empty-state element: the list is simply empty', () => {
+    const view = createDayScheduleView(makeElements());
+
+    expect(() => view.render(buildTimeline([], FIXTURE_DATE), [])).not.toThrow();
+    expect(document.querySelector('.empty-state')).toBeNull();
+  });
+
+  it('the page markup has an empty-state message next to every list', () => {
+    // В happy-dom import.meta.url — не файловый адрес, путь берётся от корня проекта.
+    const html = readFileSync('plan.html', 'utf8');
+
+    for (const [listId, emptyId, text] of [
+      ['events', 'events-empty', 'На сегодня событий нет'],
+      ['todo-list', 'todo-empty', 'Задач нет'],
+      ['daily-list', 'daily-empty', 'Ежедневных задач нет'],
+      ['shopping-list', 'shopping-empty', 'Список пуст'],
+    ] as const) {
+      const pattern = new RegExp(`<([a-z]+) id="${listId}"[^>]*></\\1>\\s*<p id="${emptyId}" class="empty-state" hidden>${text}</p>`);
+      expect(html, emptyId).toMatch(pattern);
+    }
+  });
+});
+
+
+describe('createDayScheduleView: past events block', () => {
+  const events = parseSchedule('🌅 09:00 встать\n🍽 13:00 обед\n🌙 21:00 спать').events;
+  /** 14:00: завтрак и обед прошли, остался сон. */
+  const AFTERNOON = new Date(2026, 11, 15, 14, 0, 0);
+  const MORNING = new Date(2026, 11, 15, 8, 0, 0);
+
+  interface PastElements {
+    readonly section: HTMLElement;
+    readonly toggle: HTMLButtonElement;
+    readonly list: HTMLElement;
+    readonly count: HTMLElement;
+  }
+
+  function makePastElements(): PastElements {
+    const section = document.createElement('section');
+    section.id = 'events-past';
+    section.hidden = true;
+    const toggle = document.createElement('button');
+    toggle.type = 'button';
+    toggle.id = 'events-past-toggle';
+    toggle.setAttribute('aria-expanded', 'false');
+    const title = document.createElement('span');
+    title.className = 'events-past-title';
+    title.textContent = 'Прошедшие сегодня';
+    const count = document.createElement('span');
+    count.className = 'events-past-count';
+    toggle.append(title, count);
+    const list = document.createElement('ol');
+    list.id = 'events-past-list';
+    list.hidden = true;
+    section.append(toggle, list);
+    return { section, toggle, list, count };
+  }
+
+  function show(split = splitTimeline(events, AFTERNOON)): { view: DayScheduleView; past: PastElements } {
+    const elements = makeElements();
+    const past = makePastElements();
+    document.body.append(elements.list, past.section);
+    const view = createDayScheduleView({ ...elements, pastSection: past.section, pastToggle: past.toggle, pastList: past.list });
+    view.render(split.upcoming, [], split.past);
+    return { view, past };
+  }
+
+  afterEach(() => {
+    document.body.innerHTML = '';
+  });
+
+  it('is hidden while nothing has passed today', () => {
+    const { past } = show(splitTimeline(events, MORNING));
+
+    expect(past.section.hidden).toBe(true);
+    expect(past.list.children.length).toBe(0);
+  });
+
+  it('shows «Прошедшие сегодня · N» collapsed, with the past events inside — muted rows without a countdown', () => {
+    const { past } = show();
+
+    expect(past.section.hidden).toBe(false);
+    expect(past.toggle.getAttribute('aria-expanded')).toBe('false');
+    expect(past.count.textContent).toBe('· 2');
+    expect(past.section.querySelector('.events-past-title')?.textContent).toBe('Прошедшие сегодня');
+    expect(past.list.hidden).toBe(true);
+    // От недавних к давним: обед — первый.
+    expect(past.list.children.length).toBe(2);
+    const first = past.list.children[0];
+    expect(first?.className).toBe('event past');
+    expect(first?.getAttribute('aria-current')).toBeNull();
+    expect(first?.querySelector('.event-time')?.textContent).toBe('13:00');
+    expect(first?.querySelector('.event-emoji')?.textContent).toBe('🍽');
+    expect(first?.querySelector('.event-label')?.textContent).toBe('обед');
+    expect(first?.querySelector('.event-remaining')).toBeNull();
+    expect(past.list.children[1]?.querySelector('.event-label')?.textContent).toBe('встать');
+  });
+
+  it('the title expands the block and collapses it back; a repeated click of a double-click does not toggle', () => {
+    const { past } = show();
+
+    past.toggle.click();
+    expect(past.list.hidden).toBe(false);
+    expect(past.toggle.getAttribute('aria-expanded')).toBe('true');
+
+    past.toggle.dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 2 }));
+    expect(past.list.hidden).toBe(false);
+
+    past.toggle.click();
+    expect(past.list.hidden).toBe(true);
+    expect(past.toggle.getAttribute('aria-expanded')).toBe('false');
+  });
+
+  it('an expanded block stays expanded across re-renders; the count follows the events', () => {
+    const { view, past } = show();
+    past.toggle.click();
+
+    const evening = splitTimeline(events, new Date(2026, 11, 15, 21, 30, 0));
+    view.render(evening.upcoming, [], evening.past);
+
+    expect(past.list.hidden).toBe(false);
+    expect(past.count.textContent).toBe('· 3');
+    expect(past.list.children.length).toBe(3);
+    expect(past.list.children[0]?.querySelector('.event-label')?.textContent).toBe('спать');
+  });
+
+  it('rows are reused between renders and dropped when the text changes', () => {
+    const { view, past } = show();
+    past.toggle.click();
+    // Строки узнаются по номеру строки: «обед» — line-2, «встать» — line-1.
+    const lunchRow = past.list.children[0];
+    const wakeUpRow = past.list.children[1];
+
+    // Строка «09:00 встать» удалена из текста: обед становится первой строкой — его занимает
+    // бывшая строка line-1 (с новым текстом), а строка line-2 уходит.
+    const edited = splitTimeline(parseSchedule('🍽 13:00 обед\n🌙 21:00 спать').events, AFTERNOON);
+    view.render(edited.upcoming, [], edited.past);
+
+    expect(past.list.children[0]).toBe(wakeUpRow);
+    expect(past.list.children[0]?.querySelector('.event-label')?.textContent).toBe('обед');
+    expect([...past.list.children]).not.toContain(lunchRow);
+    expect(past.list.children.length).toBe(1);
+    expect(past.count.textContent).toBe('· 1');
+  });
+
+  it('without the past elements the past events are simply not shown', () => {
+    const elements = makeElements();
+    const view = createDayScheduleView(elements);
+    const split = splitTimeline(events, AFTERNOON);
+
+    expect(() => view.render(split.upcoming, [], split.past)).not.toThrow();
+    expect(elements.list.children.length).toBe(1);
+    expect(document.querySelector('.event.past')).toBeNull();
+  });
+
+  it('the page markup has the block with the button, the count and the list', () => {
+    // В happy-dom import.meta.url — не файловый адрес, путь берётся от корня проекта.
+    const html = readFileSync('plan.html', 'utf8');
+
+    expect(html).toMatch(/<section id="events-past" class="events-past" hidden>/);
+    expect(html).toMatch(/<button\s+id="events-past-toggle"[\s\S]*?aria-expanded="false"\s+aria-controls="events-past-list"[\s\S]*?<span class="events-past-title">Прошедшие сегодня<\/span>/);
+    expect(html).toMatch(/<ol id="events-past-list" class="events events-history" aria-label="Прошедшие события" hidden><\/ol>/);
   });
 });

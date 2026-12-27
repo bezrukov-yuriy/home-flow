@@ -8,6 +8,7 @@ import {
   namePrefix,
   parseShopping,
   parseStoredShopping,
+  removeShoppingLine,
   replaceShoppingLine,
   sectionShopping,
   serializeShopping,
@@ -580,5 +581,25 @@ describe('groupShopping', () => {
     groupShopping(entries);
 
     expect(entries).toEqual(before);
+  });
+});
+
+describe('removeShoppingLine', () => {
+  const text = 'огурцы - 1 кг\nхлеб - 1 шт\nмолоко - 2 л';
+
+  it('removes the line by its number, keeping the others in place', () => {
+    expect(removeShoppingLine(text, 2)).toBe('огурцы - 1 кг\nмолоко - 2 л');
+    expect(removeShoppingLine(text, 1)).toBe('хлеб - 1 шт\nмолоко - 2 л');
+    expect(removeShoppingLine(text, 3)).toBe('огурцы - 1 кг\nхлеб - 1 шт');
+  });
+
+  it('leaves the text unchanged for a number outside the text or an empty text', () => {
+    expect(removeShoppingLine(text, 0)).toBe(text);
+    expect(removeShoppingLine(text, 4)).toBe(text);
+    expect(removeShoppingLine('', 1)).toBe('');
+  });
+
+  it('of a single line leaves an empty text', () => {
+    expect(removeShoppingLine('огурцы - 1 кг', 1)).toBe('');
   });
 });

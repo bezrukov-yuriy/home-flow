@@ -1,4 +1,5 @@
 import { createAuthApp } from './app/createAuthApp';
+import { createAppearanceApp } from './app/createAppearanceApp';
 import { createCloudSyncApp } from './app/createCloudSyncApp';
 import { createConfigApp } from './app/createConfigApp';
 import { createScheduleApp } from './app/createScheduleApp';
@@ -6,6 +7,13 @@ import { createShoppingApp } from './app/createShoppingApp';
 import { createTabsApp } from './app/createTabsApp';
 import { createTabsSettingsApp } from './app/createTabsSettingsApp';
 import { createDailyTodoApp, createTodoApp } from './app/createTodoApp';
+import { createUndo } from './app/createUndo';
+import { THEME_COLORS } from './domain/appearance';
+import {
+  createAppearanceStorage,
+  createBrowserColorSchemeApplier,
+  createMatchMediaColorSchemeSource,
+} from './services/appearance';
 import { createBrowserSessionStorage, createHttpAuthService } from './services/authService';
 import { createSystemClipboard } from './services/clipboard';
 import { systemClock } from './services/clock';
@@ -34,6 +42,8 @@ import { createShoppingView } from './ui/shoppingView';
 import type { TabDefinition } from './ui/tabs';
 import { createTabsSettingsView } from './ui/tabsSettingsView';
 import { createTodoView } from './ui/todoView';
+import { mountIcons } from './ui/icons';
+import { createToastView } from './ui/toastView';
 
 /**
  * Ключ совпадает с исходной страницей: сохранённое расписание подхватится на том же адресе.
@@ -53,6 +63,9 @@ const SHOPPING_STORAGE_KEY = 'shopping-list';
 
 /** Ключ активной вкладки: id вкладки текстом — при следующем открытии страницы она откроется снова. */
 const TAB_STORAGE_KEY = 'active-tab';
+
+/** Ключ настройки темы: `system`, `dark` или `light` — настройка устройства, в файл и облако не входит. */
+const THEME_STORAGE_KEY = 'theme';
 
 /** Ключ списка скрытых вкладок: JSON-массив id вкладок, которые не показываются в переключателе. */
 const HIDDEN_TABS_STORAGE_KEY = 'hidden-tabs';
@@ -110,15 +123,46 @@ function getRequiredElement<T extends HTMLElement>(id: string, constructor: { ne
   return element;
 }
 
+/**
+ * Иконки статической разметки plan.html: заглушки `<i data-lucide>` заменяются SVG
+ * (ui/icons.ts). Иконки строк списков и меню представления строят сами.
+ */
+mountIcons(document);
+
+/**
+ * Тема страницы — светлая, тёмная или как в системе. Запускается раньше приложений вкладок:
+ * палитра (`light-dark()` в styles.css) и цвет адресной строки ставятся до первой отрисовки.
+ */
+createAppearanceApp({
+  storage: createAppearanceStorage(THEME_STORAGE_KEY, getStorage),
+  source: createMatchMediaColorSchemeSource(),
+  applier: createBrowserColorSchemeApplier(THEME_COLORS),
+}).start();
+
+/**
+ * Тосты — короткие сообщения внизу экрана: о начале ближайшего события расписания,
+ * позже — об отмене действий. Таймер скрытия — свой тикер.
+ */
+const toastView = createToastView(getRequiredElement('toasts', HTMLElement), { ticker: createTicker() });
+
+/** Отмена последнего разрушающего действия в задачах и покупках — тостом с кнопкой «Отменить». */
+const undo = createUndo(toastView, { ticker: createTicker() });
+
 const scheduleApp = createScheduleApp({
   input: getRequiredElement('input', HTMLTextAreaElement),
   storage: createScheduleStorage(SCHEDULE_STORAGE_KEY, getStorage),
   clock: systemClock,
   ticker: createTicker(),
+  // Начало ближайшего события объявляется тостом — и когда открыта другая вкладка.
+  toast: toastView,
   view: createDayScheduleView({
     list: getRequiredElement('events', HTMLElement),
     issues: getRequiredElement('issues', HTMLElement),
     storageWarning: getRequiredElement('storage-warning', HTMLElement),
+    emptyState: getRequiredElement('events-empty', HTMLElement),
+    pastSection: getRequiredElement('events-past', HTMLElement),
+    pastToggle: getRequiredElement('events-past-toggle', HTMLButtonElement),
+    pastList: getRequiredElement('events-past-list', HTMLElement),
   }),
 });
 
@@ -130,26 +174,28 @@ const todoApp = createTodoApp({
   storage: createTodoStorage(TODO_STORAGE_KEY, getStorage),
   clock: systemClock,
   confirmDialog: createSystemConfirm(),
+  undo,
   view: createTodoView({
     list: getRequiredElement('todo-list', HTMLElement),
     storageWarning: getRequiredElement('todo-storage-warning', HTMLElement),
     clearButton: getRequiredElement('todo-clear', HTMLButtonElement),
+    emptyState: getRequiredElement('todo-empty', HTMLElement),
   }),
 });
 
+// Ежедневные задачи — тот же список без кнопки «Очистить всё»: список нельзя стереть разом.
 const dailyApp = createDailyTodoApp({
   input: getRequiredElement('daily-input', HTMLInputElement),
   addButton: getRequiredElement('daily-add', HTMLButtonElement),
-  clearButton: getRequiredElement('daily-clear', HTMLButtonElement),
   list: getRequiredElement('daily-list', HTMLElement),
   storage: createTodoStorage(DAILY_STORAGE_KEY, getStorage),
   clock: systemClock,
-  confirmDialog: createSystemConfirm(),
   ticker: createTicker(),
+  undo,
   view: createTodoView({
     list: getRequiredElement('daily-list', HTMLElement),
     storageWarning: getRequiredElement('daily-storage-warning', HTMLElement),
-    clearButton: getRequiredElement('daily-clear', HTMLButtonElement),
+    emptyState: getRequiredElement('daily-empty', HTMLElement),
   }),
 });
 
@@ -158,15 +204,19 @@ const shoppingApp = createShoppingApp({
   list: getRequiredElement('shopping-list', HTMLElement),
   selectAllButton: getRequiredElement('shopping-select-all', HTMLButtonElement),
   copyButton: getRequiredElement('shopping-copy', HTMLButtonElement),
+  clearCheckedButton: getRequiredElement('shopping-clear-checked', HTMLButtonElement),
   storage: createShoppingStorage(SHOPPING_STORAGE_KEY, getStorage),
   clipboard: createSystemClipboard(),
+  undo,
   view: createShoppingView({
     list: getRequiredElement('shopping-list', HTMLElement),
     selectAllButton: getRequiredElement('shopping-select-all', HTMLButtonElement),
     copyButton: getRequiredElement('shopping-copy', HTMLButtonElement),
     copyNotice: getRequiredElement('shopping-copy-notice', HTMLElement),
+    clearCheckedButton: getRequiredElement('shopping-clear-checked', HTMLButtonElement),
     issues: getRequiredElement('shopping-issues', HTMLElement),
     storageWarning: getRequiredElement('shopping-storage-warning', HTMLElement),
+    emptyState: getRequiredElement('shopping-empty', HTMLElement),
   }),
 });
 

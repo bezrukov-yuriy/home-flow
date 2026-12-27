@@ -1,4 +1,5 @@
 import type { ParseIssue, Timeline } from '../domain/types';
+import type { PastEvent } from '../domain/timeline';
 import { formatTime } from '../domain/schedule';
 import { formatRemaining } from '../domain/format';
 import { renderIssueList } from './issueList';
@@ -8,12 +9,29 @@ export interface DayScheduleViewElements {
   list: HTMLElement;
   issues: HTMLElement;
   storageWarning: HTMLElement;
+  /**
+   * Сообщение пустого списка («На сегодня событий нет») — сосед списка, не его ребёнок:
+   * показывается, когда до конца суток не осталось событий. Без него список просто пуст.
+   */
+  emptyState?: HTMLElement;
+  /**
+   * Свёрнутый блок «Прошедшие сегодня · N» (секция, кнопка-заголовок и список): события,
+   * время которых сегодня прошло. Без этих элементов прошедшие события не показываются.
+   */
+  pastSection?: HTMLElement;
+  pastToggle?: HTMLButtonElement;
+  pastList?: HTMLElement;
 }
 
 /** Представление расписания дня. */
 export interface DayScheduleView {
-  /** Полностью обновляет список карточек и блок проблемных строк. */
-  render(timeline: Timeline, issues: readonly ParseIssue[]): void;
+  /**
+   * Полностью обновляет список карточек и блок проблемных строк.
+   * Когда событий нет, показывает сообщение пустого списка (если оно передано).
+   * Прошедшие события (past) показываются свёрнутым блоком «Прошедшие сегодня · N» —
+   * если он передан; без него — не показываются.
+   */
+  render(timeline: Timeline, issues: readonly ParseIssue[], past?: readonly PastEvent[]): void;
   /** Показывает или прячет предупреждение, что расписание не сохраняется. */
   setStorageWarning(visible: boolean): void;
 }
@@ -22,9 +40,93 @@ export interface DayScheduleView {
 export function createDayScheduleView(
   elements: DayScheduleViewElements,
 ): DayScheduleView {
-  const { list, issues, storageWarning } = elements;
+  const { list, issues, storageWarning, emptyState, pastSection, pastToggle, pastList } = elements;
   const doc = list.ownerDocument;
   const seen = new Map<string, HTMLLIElement>();
+  const pastSeen = new Map<string, HTMLLIElement>();
+  /** Развёрнут ли блок прошедших событий: состояние живёт в представлении и переживает перерисовки. */
+  let pastExpanded = false;
+
+  /** Прячет или показывает прошедшие события по состоянию блока; стрелка разворачивается CSS по aria-expanded. */
+  function applyPastExpanded(): void {
+    if (pastToggle === undefined || pastList === undefined) {
+      return;
+    }
+    pastList.hidden = !pastExpanded;
+    pastToggle.setAttribute('aria-expanded', pastExpanded ? 'true' : 'false');
+  }
+
+  if (pastToggle !== undefined) {
+    // Повторный клик двойного щелчка блок не сворачивает обратно.
+    pastToggle.addEventListener('click', (event) => {
+      if (event instanceof UIEvent && event.detail > 1) {
+        return;
+      }
+      pastExpanded = !pastExpanded;
+      applyPastExpanded();
+    });
+  }
+
+  /** Рисует прошедшие события — приглушёнными строками без отсчёта — и обновляет счётчик блока. */
+  function renderPast(past: readonly PastEvent[]): void {
+    if (pastSection === undefined || pastToggle === undefined || pastList === undefined) {
+      return;
+    }
+    const newIds = new Set<string>();
+    const ordered: HTMLLIElement[] = [];
+
+    for (const entry of past) {
+      const id = entry.event.id;
+      newIds.add(id);
+
+      let li = pastSeen.get(id);
+      if (li === undefined) {
+        li = doc.createElement('li');
+        li.className = 'event past';
+        const left = doc.createElement('div');
+        left.className = 'event-left';
+        const time = doc.createElement('span');
+        time.className = 'event-time';
+        const emoji = doc.createElement('span');
+        emoji.className = 'event-emoji';
+        const label = doc.createElement('span');
+        label.className = 'event-label';
+        left.append(time, emoji, label);
+        li.append(left);
+        pastSeen.set(id, li);
+      }
+
+      const time = li.querySelector('.event-time');
+      if (time !== null) {
+        time.textContent = formatTime(entry.event.time);
+      }
+      const emoji = li.querySelector<HTMLElement>('.event-emoji');
+      if (emoji !== null) {
+        emoji.textContent = entry.event.emoji;
+        emoji.hidden = entry.event.emoji === '';
+      }
+      const label = li.querySelector('.event-label');
+      if (label !== null) {
+        label.textContent = entry.event.label;
+      }
+      ordered.push(li);
+    }
+
+    for (const [id, li] of pastSeen) {
+      if (!newIds.has(id)) {
+        li.remove();
+        pastSeen.delete(id);
+      }
+    }
+
+    pastList.append(...ordered);
+    pastSection.hidden = past.length === 0;
+    const count = pastToggle.querySelector('.events-past-count');
+    if (count !== null) {
+      count.textContent = `· ${past.length}`;
+    }
+    applyPastExpanded();
+  }
 
   function renderCards(timeline: Timeline) {
     const newIds = new Set<string>();
@@ -112,8 +214,12 @@ export function createDayScheduleView(
   }
 
   return {
-    render(timeline, issuesList) {
+    render(timeline, issuesList, past = []) {
       renderCards(timeline);
+      if (emptyState !== undefined) {
+        emptyState.hidden = timeline.entries.length > 0;
+      }
+      renderPast(past);
       renderIssueList(issues, issuesList);
     },
     setStorageWarning(visible) {

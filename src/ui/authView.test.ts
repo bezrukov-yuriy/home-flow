@@ -10,7 +10,7 @@ const ALICE = { id: 'user-alice', email: 'alice@example.test' };
 function loadPageMarkup(): void {
   // В happy-dom import.meta.url — не файловый адрес, путь берётся от корня проекта.
   const html = readFileSync('plan.html', 'utf8');
-  const main = /<main>[\s\S]*<\/main>/.exec(html)?.[0] ?? '';
+  const main = /<main[\s\S]*<\/main>/.exec(html)?.[0] ?? '';
   const dialog = /<dialog[\s\S]*<\/dialog>/.exec(html)?.[0] ?? '';
   document.body.innerHTML = main + dialog;
 }
@@ -39,6 +39,9 @@ describe('createAuthView', () => {
   let accountStatus: HTMLElement;
 
   const field = (id: string): HTMLElement => element(id, HTMLElement);
+
+  /** Имя иконки индикатора — из data-icon; иконка меняется по статусу. */
+  const statusIconName = (): string | undefined => field('account-status-icon').dataset['icon'];
 
   function linkLabels(): string[] {
     return [...element('auth-links', HTMLElement).querySelectorAll('button')].map((button) => button.textContent ?? '');
@@ -86,7 +89,7 @@ describe('createAuthView', () => {
       expect(accountButton.title).toBe('Аккаунт: alice@example.test');
       expect(accountStatus.hidden).toBe(false);
       expect(accountStatus.dataset['status']).toBe('idle');
-      expect(field('account-status-icon').textContent).toBe('☁');
+      expect(statusIconName()).toBe('cloud');
       expect(field('account-status-label').textContent).toBe('Синхронизация включена');
     });
 
@@ -94,18 +97,36 @@ describe('createAuthView', () => {
       view.setAccount(ALICE);
 
       const expected: readonly (readonly [SyncStatus, string, string])[] = [
-        ['syncing', '⟳', 'Синхронизация…'],
-        ['synced', '✓', 'Сохранено в облако'],
-        ['error', '⚠', 'Ошибка синхронизации'],
-        ['offline', '⚠', 'Нет сети: изменения сохранены в браузере'],
+        ['syncing', 'refresh-cw', 'Синхронизация…'],
+        ['synced', 'check', 'Сохранено в облако'],
+        ['error', 'triangle-exclamation-point', 'Ошибка синхронизации'],
+        ['offline', 'triangle-exclamation-point', 'Нет сети: изменения сохранены в браузере'],
       ];
       for (const [status, icon, label] of expected) {
         view.setStatus(status);
         expect(accountStatus.dataset['status']).toBe(status);
-        expect(field('account-status-icon').textContent).toBe(icon);
+        expect(statusIconName()).toBe(icon);
         expect(field('account-status-label').textContent).toBe(label);
         expect(element('account-status-toggle', HTMLButtonElement).getAttribute('aria-label')).toBe(label);
       }
+    });
+
+    it('the status icon is a single SVG hidden from screen readers, empty without an account', () => {
+      const icon = field('account-status-icon');
+
+      expect(icon.textContent).toBe('');
+      expect(icon.children.length).toBe(0);
+      expect(icon.dataset['icon']).toBe('');
+
+      view.setAccount(ALICE);
+
+      expect(icon.children.length).toBe(1);
+      const svg = icon.firstElementChild;
+      expect(svg?.namespaceURI).toBe('http://www.w3.org/2000/svg');
+      expect(svg?.getAttribute('class')).toBe('icon');
+      expect(svg?.getAttribute('aria-hidden')).toBe('true');
+      expect(svg?.children.length).toBeGreaterThan(0);
+      expect(icon.textContent).toBe('');
     });
 
     it('an error text replaces the status text until it is cleared', () => {
@@ -720,6 +741,24 @@ describe('createAuthView', () => {
       expect(password().value).toBe('secret-1');
       expect(toggle().getAttribute('aria-pressed')).toBe('false');
       expect(toggle().getAttribute('aria-label')).toBe('Показать пароль');
+    });
+
+    it('the icon follows the state: an open eye while the password is hidden, a crossed-out one while it is shown', () => {
+      view.open('signin');
+      const icon = (): string | null => toggle().querySelector('svg')?.getAttribute('data-icon') ?? null;
+
+      expect(icon()).toBe('eye');
+      expect(toggle().querySelector('svg')?.getAttribute('aria-hidden')).toBe('true');
+
+      toggle().click();
+
+      expect(icon()).toBe('eye-off');
+      // Иконка в кнопке одна — значок заменяется, а не добавляется рядом.
+      expect(toggle().querySelectorAll('svg').length).toBe(1);
+
+      toggle().click();
+
+      expect(icon()).toBe('eye');
     });
 
     it('the button does not submit the form', () => {

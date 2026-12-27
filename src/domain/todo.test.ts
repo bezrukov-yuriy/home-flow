@@ -4,6 +4,8 @@ import {
   addTodo,
   parseTodos,
   pruneTodos,
+  removeTodo,
+  renameTodo,
   resetDailyTodos,
   serializeTodos,
   sortTodos,
@@ -300,5 +302,53 @@ describe('resetDailyTodos', () => {
     expect(result.map((item) => item.title)).toEqual(['Новая', 'Старая', 'Сегодня']);
     expect(result[2]).toBe(today);
     expect(input.map((item) => item.check)).toEqual([true, true, true]);
+  });
+});
+
+describe('removeTodo', () => {
+  it('removes the task and keeps the order of the others', () => {
+    const first = makeItem({ title: 'Первая' });
+    const second = makeItem({ title: 'Вторая' });
+    const third = makeItem({ title: 'Третья' });
+
+    const next = removeTodo([first, second, third], second);
+
+    expect(next).toEqual([first, third]);
+    // Исходный массив не меняется.
+    expect([first, second, third].length).toBe(3);
+  });
+
+  it('returns the same array when the task is not in the list', () => {
+    const items = [makeItem()];
+    const outsider = makeItem({ title: 'Чужая' });
+
+    expect(removeTodo(items, outsider)).toBe(items);
+    expect(removeTodo([], outsider)).toEqual([]);
+  });
+});
+
+describe('renameTodo', () => {
+  const first = makeItem({ title: 'Первая' });
+  const second = makeItem({ title: '  Вторая  ' });
+
+  it('renames the task with the title trimmed and keeps the order and the other fields', () => {
+    const next = renameTodo([first, second], second, '  Новое название  ');
+
+    expect(next.map((item) => item.title)).toEqual(['Первая', 'Новое название']);
+    expect(next[1]).toEqual({ ...second, title: 'Новое название' });
+    expect(first.title).toBe('Первая');
+  });
+
+  it('ignores an empty or whitespace-only title', () => {
+    const items = [first];
+    expect(renameTodo(items, first, '')).toBe(items);
+    expect(renameTodo(items, first, '   ')).toBe(items);
+  });
+
+  it('ignores a task that is not in the list', () => {
+    const items = [first];
+    const outsider = makeItem({ title: 'Чужая' });
+
+    expect(renameTodo(items, outsider, 'Новое')).toBe(items);
   });
 });

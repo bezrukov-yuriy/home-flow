@@ -1,6 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Mock } from 'vitest';
 import type { ShoppingApp, ShoppingAppDependencies } from './createShoppingApp';
+import { createUndo } from './createUndo';
+import type { Undo } from './createUndo';
+import type { Ticker } from '../services/ticker';
+import type { ToastMessage } from '../ui/toastView';
 import { createShoppingApp } from './createShoppingApp';
 import type { ShoppingEntry, ShoppingIssue } from '../domain/shopping';
 import { parseStoredShopping } from '../domain/shopping';
@@ -12,6 +16,12 @@ const LIST_TEXT = 'огурцы - 1 кг\nхлеб - 1 шт\nмолоко - 5л'
 /** Три продукта одной группы — по алфавиту «лук», «огурцы», «помидоры»: отмеченный уходит в конец группы. */
 const GROUP_TEXT = 'огурцы - 1 кг\nпомидоры - 1 шт\nлук - 1 кг';
 
+/** Тикер без таймеров: срок отмены в этих тестах не выходит. */
+class SilentTicker implements Ticker {
+  schedule(): void {}
+  cancel(): void {}
+}
+
 /** Сохранённый массив в виде [name, count, unit, check]. */
 function rowsOf(text: string | null | undefined): (string | number | boolean)[][] | null {
   if (text === null || text === undefined) {
@@ -19,6 +29,19 @@ function rowsOf(text: string | null | undefined): (string | number | boolean)[][
   }
   const stored = parseStoredShopping(text);
   return stored === null ? null : stored.map((item) => [item.name, item.count, item.unit, item.check]);
+}
+
+/**
+ * Кнопка «Выделить все» — иконка без текста: доступное имя и подсказка называют действие,
+ * иконка-флажок показывает состояние (пустой квадрат / квадрат с галочкой).
+ */
+function expectSelectAll(button: HTMLButtonElement, label: 'Выделить все' | 'Снять выделение'): void {
+  expect({
+    label: button.getAttribute('aria-label'),
+    title: button.getAttribute('title'),
+    icon: button.querySelector('svg')?.getAttribute('data-icon'),
+    text: button.textContent,
+  }).toEqual({ label, title: label, icon: label === 'Выделить все' ? 'square' : 'square-check', text: '' });
 }
 
 describe('createShoppingApp', () => {
@@ -45,6 +68,11 @@ describe('createShoppingApp', () => {
       focusCheck: viewFocusCheckMock,
       setStorageWarning: viewSetStorageWarningMock,
       setCopyNotice: viewSetCopyNoticeMock,
+      isDeleteAction: () => false,
+      isName: () => false,
+      isRenaming: () => false,
+      beginRename: () => undefined,
+      onRename: () => undefined,
     };
     const storage = { load: storageLoadMock, save: storageSaveMock };
     return {
@@ -894,12 +922,12 @@ describe('createShoppingApp', () => {
   it('with the real view: «Выделить все» is disabled for an empty list and enabled once there are products', () => {
     const wired = wiredApp('');
     expect(selectAllButton.disabled).toBe(true);
-    expect(selectAllButton.textContent).toBe('Выделить все');
+    expectSelectAll(selectAllButton, 'Выделить все');
 
     type(GROUP_TEXT);
 
     expect(selectAllButton.disabled).toBe(false);
-    expect(selectAllButton.textContent).toBe('Выделить все');
+    expectSelectAll(selectAllButton, 'Выделить все');
 
     wired.app.stop();
   });
@@ -917,7 +945,7 @@ describe('createShoppingApp', () => {
       true,
       true,
     ]);
-    expect(selectAllButton.textContent).toBe('Снять выделение');
+    expectSelectAll(selectAllButton, 'Снять выделение');
     expect(selectAllButton.disabled).toBe(false);
     expect(storageSaveMock).toHaveBeenCalledTimes(1);
     expect(rowsOf(stored)).toEqual([
@@ -930,7 +958,7 @@ describe('createShoppingApp', () => {
     clickSelectAll();
 
     expect(rows().map((li) => li.className)).toEqual(['purchase', 'purchase', 'purchase']);
-    expect(selectAllButton.textContent).toBe('Выделить все');
+    expectSelectAll(selectAllButton, 'Выделить все');
     expect(rowsOf(stored)).toEqual([
       ['огурцы', 1, 'кг', false],
       ['помидоры', 1, 'шт', false],
@@ -943,11 +971,11 @@ describe('createShoppingApp', () => {
   it('with the real view: unchecking one row by hand turns the button back into «Выделить все»; «Выделить все» keeps a collapsed group collapsed', () => {
     const wired = wiredApp(GROUP_TEXT);
     clickSelectAll();
-    expect(selectAllButton.textContent).toBe('Снять выделение');
+    expectSelectAll(selectAllButton, 'Снять выделение');
 
     checkboxOf(0).click();
 
-    expect(selectAllButton.textContent).toBe('Выделить все');
+    expectSelectAll(selectAllButton, 'Выделить все');
     expect(names()).toEqual(['лук', 'огурцы', 'помидоры']);
 
     const heading = list.querySelector('.purchase-section-toggle');
@@ -963,7 +991,7 @@ describe('createShoppingApp', () => {
 
     clickSelectAll();
 
-    expect(selectAllButton.textContent).toBe('Снять выделение');
+    expectSelectAll(selectAllButton, 'Снять выделение');
     expect(names()).toEqual(['лук', 'огурцы', 'помидоры']);
     expect(rows().map((li) => li.className)).toEqual(['purchase done', 'purchase done', 'purchase done']);
     // Свернуть-развернуть — состояние показа: кнопка его не сбрасывает.
@@ -996,5 +1024,435 @@ describe('createShoppingApp', () => {
     expect(clipboardWriteMock).toHaveBeenLastCalledWith('лук - 1 кг');
 
     wired.app.stop();
+  });
+});
+
+describe('createShoppingApp: undo', () => {
+  let stored: string | null;
+  let input: HTMLTextAreaElement;
+  let list: HTMLElement;
+  let selectAllButton: HTMLButtonElement;
+  let copyButton: HTMLButtonElement;
+  let renderMock: Mock<(items: readonly ShoppingEntry[], issues: readonly ShoppingIssue[]) => void>;
+  // Настоящая отмена с записывающим тостом: так проверяются и тексты, и срок действия.
+  let toastShow: Mock<(message: ToastMessage) => void>;
+  let undo: Undo;
+  let app: ShoppingApp;
+
+  function makeDeps(): ShoppingAppDependencies {
+    return {
+      input,
+      list,
+      selectAllButton,
+      copyButton,
+      storage: {
+        load: () => stored,
+        save: (text) => {
+          stored = text;
+          return true;
+        },
+      },
+      clipboard: { writeText: async () => ({ ok: true }) },
+      view: {
+        render: renderMock,
+        itemFor: () => null,
+        focusCheck: () => undefined,
+        setStorageWarning: () => undefined,
+        setCopyNotice: () => undefined,
+      isDeleteAction: () => false,
+      isName: () => false,
+      isRenaming: () => false,
+      beginRename: () => undefined,
+      onRename: () => undefined,
+      },
+    };
+  }
+
+  function startApp(withUndo: boolean): ShoppingApp {
+    const deps = makeDeps();
+    const created = createShoppingApp(withUndo ? { ...deps, undo } : deps);
+    created.start();
+    return created;
+  }
+
+  /** Печатает текст в поле — как ввод пользователя. */
+  function type(text: string): void {
+    input.value = text;
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+  }
+
+  /** Отметки продуктов в хранилище — в порядке строк. */
+  function storedChecks(): boolean[] {
+    const items = stored === null ? null : parseStoredShopping(stored);
+    return items === null ? [] : items.map((item) => item.check);
+  }
+
+  /** Тексты тостов отмены в порядке показа. */
+  function undoLabels(): string[] {
+    return toastShow.mock.calls.map((call) => call[0].text);
+  }
+
+  /** Действие «Отменить» последнего тоста — как нажатие его кнопки. */
+  function clickUndoAction(): void {
+    toastShow.mock.calls.at(-1)?.[0].onAction?.();
+  }
+
+  beforeEach(() => {
+    document.body.innerHTML = '';
+    input = document.createElement('textarea');
+    list = document.createElement('ul');
+    selectAllButton = document.createElement('button');
+    copyButton = document.createElement('button');
+    document.body.append(input, list, selectAllButton, copyButton);
+    stored = null;
+    renderMock = vi.fn<(items: readonly ShoppingEntry[], issues: readonly ShoppingIssue[]) => void>();
+    toastShow = vi.fn<(message: ToastMessage) => void>();
+    undo = createUndo({ show: toastShow, hide: () => undefined }, { ticker: new SilentTicker() });
+    app = startApp(true);
+    type(LIST_TEXT);
+  });
+
+  afterEach(() => {
+    app.stop();
+  });
+
+  it('«select all» offers undo; the toast button returns the checks, the field text and the storage', () => {
+    const textBefore = input.value;
+
+    selectAllButton.click();
+
+    expect(storedChecks()).toEqual([true, true, true]);
+    expect(undoLabels()).toEqual(['Все продукты отмечены']);
+    expect(toastShow.mock.calls[0]?.[0]).toEqual(expect.objectContaining({ actionLabel: 'Отменить', durationMs: 7000 }));
+
+    clickUndoAction();
+
+    expect(storedChecks()).toEqual([false, false, false]);
+    expect(input.value).toBe(textBefore);
+    expect(renderMock).toHaveBeenLastCalledWith(expect.anything(), []);
+    expect(undo.canUndo()).toBe(false);
+  });
+
+  it('«unselect all» offers its own undo label', () => {
+    selectAllButton.click();
+    selectAllButton.click();
+
+    expect(undoLabels()).toEqual(['Все продукты отмечены', 'Все отметки сняты']);
+    expect(storedChecks()).toEqual([false, false, false]);
+  });
+
+  it('an empty list offers nothing to undo', () => {
+    app.stop();
+    stored = null;
+    app = startApp(true);
+
+    selectAllButton.click();
+
+    expect(undoLabels()).toEqual([]);
+  });
+
+  it('undo after a restart does nothing: the list was reloaded from the storage', () => {
+    selectAllButton.click();
+    app.stop();
+    app = startApp(true);
+    const storedBefore = stored;
+
+    clickUndoAction();
+
+    expect(stored).toBe(storedBefore);
+    expect(storedChecks()).toEqual([true, true, true]);
+    expect(undo.undo()).toBe(false);
+  });
+
+  it('works without undo connected', () => {
+    app.stop();
+    app = startApp(false);
+
+    selectAllButton.click();
+
+    expect(storedChecks()).toEqual([true, true, true]);
+    expect(undoLabels()).toEqual([]);
+  });
+});
+
+describe('createShoppingApp: delete, units, renaming and «Очистить купленное» with the real view', () => {
+  let stored: string | null;
+  let input: HTMLTextAreaElement;
+  let list: HTMLElement;
+  let selectAllButton: HTMLButtonElement;
+  let copyButton: HTMLButtonElement;
+  let clearCheckedButton: HTMLButtonElement;
+  let toastShow: Mock<(message: ToastMessage) => void>;
+  let undo: Undo;
+  let app: ShoppingApp;
+
+  const TEXT = 'огурцы - 1 кг\nмолоко - 2 л\nхлеб - 1 батон\nсахар - 0,5 кг';
+
+  function rows(): Element[] {
+    return [...list.querySelectorAll('li.purchase')];
+  }
+
+  /** Строка продукта по названию — и пока название правится (тогда в строке поле с тем же текстом). */
+  function rowOf(name: string): Element {
+    const found = rows().find(
+      (row) =>
+        row.querySelector('.purchase-name')?.textContent === name ||
+        row.querySelector<HTMLInputElement>('.purchase-rename')?.value === name,
+    );
+    if (found === undefined) {
+      throw new Error(`строка «${name}» не отрисована`);
+    }
+    return found;
+  }
+
+  function deleteButtonOf(name: string): HTMLButtonElement {
+    return rowOf(name).querySelector<HTMLButtonElement>('.purchase-delete') ?? (() => { throw new Error('нет кнопки'); })();
+  }
+
+  function click(target: Element, detail = 1): void {
+    target.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, detail }));
+  }
+
+  function doubleClick(target: Element): void {
+    target.dispatchEvent(new MouseEvent('dblclick', { bubbles: true, cancelable: true, detail: 2 }));
+  }
+
+  function key(target: Element, key: string): void {
+    target.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }));
+  }
+
+  /** Событие от поля строки: change у единиц, input у количества. */
+  function fieldEvent(name: string, className: 'purchase-unit' | 'purchase-count', value: string): void {
+    const field = rowOf(name).querySelector<HTMLInputElement>(`.${className}`);
+    if (field === null) {
+      throw new Error(`в строке «${name}» нет поля .${className}`);
+    }
+    field.value = value;
+    field.dispatchEvent(new Event(className === 'purchase-unit' ? 'change' : 'input', { bubbles: true }));
+  }
+
+  function savedRows(): (string | number | string | boolean)[][] {
+    const items = stored === null ? null : parseStoredShopping(stored);
+    return items === null ? [] : items.map((item) => [item.name, item.count, item.unit, item.check]);
+  }
+
+  function undoLabels(): string[] {
+    return toastShow.mock.calls.map((call) => call[0].text);
+  }
+
+  function startApp(): ShoppingApp {
+    const issues = document.createElement('div');
+    const storageWarning = document.createElement('p');
+    const copyNotice = document.createElement('p');
+    document.body.append(issues, storageWarning, copyNotice);
+    list.replaceChildren();
+    const created = createShoppingApp({
+      input,
+      list,
+      selectAllButton,
+      copyButton,
+      clearCheckedButton,
+      storage: {
+        load: () => stored,
+        save: (text) => {
+          stored = text;
+          return true;
+        },
+      },
+      clipboard: { writeText: async () => ({ ok: true }) },
+      undo,
+      view: createShoppingView({
+        list,
+        selectAllButton,
+        copyButton,
+        copyNotice,
+        issues,
+        storageWarning,
+        clearCheckedButton,
+      }),
+    });
+    created.start();
+    return created;
+  }
+
+  /** Печатает текст в поле — как ввод пользователя. */
+  function type(text: string): void {
+    input.value = text;
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+  }
+
+  beforeEach(() => {
+    document.body.innerHTML = '';
+    input = document.createElement('textarea');
+    list = document.createElement('ul');
+    selectAllButton = document.createElement('button');
+    copyButton = document.createElement('button');
+    clearCheckedButton = document.createElement('button');
+    document.body.append(input, list, selectAllButton, copyButton, clearCheckedButton);
+    stored = null;
+    toastShow = vi.fn<(message: ToastMessage) => void>();
+    undo = createUndo({ show: toastShow, hide: () => undefined }, { ticker: new SilentTicker() });
+    app = startApp();
+    type(TEXT);
+  });
+
+  afterEach(() => {
+    app.stop();
+    document.body.innerHTML = '';
+  });
+
+  it('«Удалить» in a row removes the line from the field text and the product from the storage', () => {
+    click(deleteButtonOf('молоко'));
+
+    expect(input.value).toBe('огурцы - 1 кг\nхлеб - 1 батон\nсахар - 0,5 кг');
+    expect(app.items().map((item) => item.name)).toEqual(['огурцы', 'хлеб', 'сахар']);
+    expect(savedRows().map((row) => row[0])).toEqual(['огурцы', 'хлеб', 'сахар']);
+    expect(rows().length).toBe(3);
+    expect(undoLabels()).toEqual(['Продукт удалён: молоко']);
+  });
+
+  it('undo returns the deleted product with its line in place', () => {
+    click(deleteButtonOf('молоко'));
+    const textBefore = TEXT;
+
+    toastShow.mock.calls.at(-1)?.[0].onAction?.();
+
+    expect(input.value).toBe(textBefore);
+    expect(app.items().map((item) => item.name)).toEqual(['огурцы', 'молоко', 'хлеб', 'сахар']);
+  });
+
+  it('after a delete the focus moves to the checkbox of the product that took its place', () => {
+    const button = deleteButtonOf('молоко');
+    button.focus();
+
+    click(button);
+
+    expect(document.activeElement).toBe(rowOf('хлеб').querySelector('.purchase-check'));
+  });
+
+  it('after deleting the last line the focus moves to the product of the previous line', () => {
+    const button = deleteButtonOf('сахар');
+    button.focus();
+
+    click(button);
+
+    expect(document.activeElement).toBe(rowOf('хлеб').querySelector('.purchase-check'));
+  });
+
+  it('after deleting the only product the focus goes to the field', () => {
+    app.stop();
+    stored = null;
+    app = startApp();
+    type('огурцы - 1 кг');
+    const button = deleteButtonOf('огурцы');
+    button.focus();
+
+    click(button);
+
+    expect(document.activeElement).toBe(input);
+    expect(app.items()).toEqual([]);
+  });
+
+  it('a unit typed in the row rewrites the line and the storage, without redrawing the list', () => {
+    const before = rows();
+
+    fieldEvent('хлеб', 'purchase-unit', 'шт');
+
+    expect(input.value).toBe('огурцы - 1 кг\nмолоко - 2 л\nхлеб - 1 шт\nсахар - 0,5 кг');
+    expect(savedRows()[2]).toEqual(['хлеб', 1, 'шт', false]);
+    // Строки — те же элементы: список не перерисовывался.
+    expect(rows()).toEqual(before);
+    expect((rowOf('хлеб').querySelector('.purchase-unit') as HTMLInputElement | null)?.value).toBe('шт');
+    expect(undoLabels()).toEqual([]);
+  });
+
+  it('emptying the unit field leaves the line without units', () => {
+    fieldEvent('молоко', 'purchase-unit', '');
+
+    expect(input.value).toBe('огурцы - 1 кг\nмолоко - 2\nхлеб - 1 батон\nсахар - 0,5 кг');
+    expect(savedRows()[1]).toEqual(['молоко', 2, '', false]);
+  });
+
+  it('a double-click on the name opens the edit field; Enter saves the new name', () => {
+    doubleClick(rowOf('сахар').querySelector('.purchase-name') ?? list);
+    const field = rowOf('сахар').querySelector<HTMLInputElement>('.purchase-rename');
+    if (field === null) {
+      throw new Error('поле правки не открылось');
+    }
+    expect(field.value).toBe('сахар');
+    field.value = '  сахар-песок  ';
+
+    key(field, 'Enter');
+
+    // Дробное количество записывается числом — с точкой, как и при правке количества.
+    expect(input.value).toBe('огурцы - 1 кг\nмолоко - 2 л\nхлеб - 1 батон\nсахар-песок - 0.5 кг');
+    expect(savedRows()[3]).toEqual(['сахар-песок', 0.5, 'кг', false]);
+    expect(list.querySelector('.purchase-rename')).toBeNull();
+    expect(undoLabels()).toEqual([]);
+  });
+
+  it('Escape in the edit field cancels the renaming', () => {
+    doubleClick(rowOf('огурцы').querySelector('.purchase-name') ?? list);
+    const field = rowOf('огурцы').querySelector<HTMLInputElement>('.purchase-rename');
+    if (field === null) {
+      throw new Error('поле правки не открылось');
+    }
+    field.value = 'Не сохранится';
+
+    key(field, 'Escape');
+
+    expect(input.value).toBe(TEXT);
+    expect(list.querySelector('.purchase-rename')).toBeNull();
+  });
+
+  it('while renaming, a click inside the row does not toggle the checkbox', () => {
+    doubleClick(rowOf('огурцы').querySelector('.purchase-name') ?? list);
+    const field = rowOf('огурцы').querySelector<HTMLInputElement>('.purchase-rename');
+    if (field === null) {
+      throw new Error('поле правки не открылось');
+    }
+
+    click(field);
+
+    expect(app.items()[0]?.check).toBe(false);
+    expect(list.querySelector('.purchase-rename')).not.toBeNull();
+  });
+
+  it('«Очистить купленное» is disabled until something is checked', () => {
+    expect(clearCheckedButton.disabled).toBe(true);
+
+    list.querySelector<HTMLInputElement>('.purchase-check')?.click();
+    expect(clearCheckedButton.disabled).toBe(false);
+  });
+
+  it('«Очистить купленное» removes the checked lines from the field and the storage; undo returns them', () => {
+    const sugar = rowOf('сахар').querySelector<HTMLInputElement>('.purchase-check');
+    const cucumbers = rowOf('огурцы').querySelector<HTMLInputElement>('.purchase-check');
+    if (sugar === null || cucumbers === null) {
+      throw new Error('флажки не отрисованы');
+    }
+    sugar.click();
+    cucumbers.click();
+
+    clearCheckedButton.click();
+
+    expect(input.value).toBe('молоко - 2 л\nхлеб - 1 батон');
+    expect(savedRows().map((row) => row[0])).toEqual(['молоко', 'хлеб']);
+    expect(undoLabels()).toEqual(['Купленные продукты убраны']);
+    expect(clearCheckedButton.disabled).toBe(true);
+
+    toastShow.mock.calls.at(-1)?.[0].onAction?.();
+
+    expect(input.value).toBe(TEXT);
+    expect(savedRows().map((row) => [row[0], row[3]])).toEqual([['огурцы', true], ['молоко', false], ['хлеб', false], ['сахар', true]]);
+    expect(clearCheckedButton.disabled).toBe(false);
+  });
+
+  it('«Очистить купленное» does nothing when nothing is checked', () => {
+    clearCheckedButton.disabled = false;
+    clearCheckedButton.click();
+
+    expect(input.value).toBe(TEXT);
+    expect(undoLabels()).toEqual([]);
   });
 });

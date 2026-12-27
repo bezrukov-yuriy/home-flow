@@ -1,7 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Mock } from 'vitest';
 import type { TodoApp, TodoAppDependencies } from './createTodoApp';
-import { CLEAR_CONFIRM_MESSAGE, createTodoApp } from './createTodoApp';
+import { CLEAR_CONFIRM_MESSAGE, createDailyTodoApp, createTodoApp } from './createTodoApp';
+import { createUndo } from './createUndo';
+import type { Undo } from './createUndo';
+import type { Ticker } from '../services/ticker';
+import type { ToastMessage } from '../ui/toastView';
 import type { Clock } from '../services/clock';
 import type { TodoItem } from '../domain/todo';
 import { parseTodos } from '../domain/todo';
@@ -20,6 +24,12 @@ class FakeClock implements Clock {
 
 const NOW = new Date(2026, 11, 15, 12, 0, 0);
 const DAY_MS = 86_400_000;
+
+/** Тикер без таймеров: срок отмены в этих тестах не выходит. */
+class SilentTicker implements Ticker {
+  schedule(): void {}
+  cancel(): void {}
+}
 
 function makeItem(title: string, minutesOld = 0): TodoItem {
   return {
@@ -59,6 +69,12 @@ describe('createTodoApp', () => {
       render: viewRenderMock,
       itemFor: viewItemForMock,
       focusCheck: viewFocusCheckMock,
+      actionFor: () => null,
+      isTitle: () => false,
+      isEditing: () => false,
+      beginEdit: () => undefined,
+      endEdit: () => undefined,
+      onEdit: () => undefined,
       setStorageWarning: viewSetStorageWarningMock,
     };
     return {
@@ -513,5 +529,471 @@ describe('createTodoApp', () => {
 
     expect(app.items().map((item) => item.title)).toEqual(['Старая', 'Выполненная', 'Новая']);
     expect(app.items()[2]?.check).toBe(true);
+  });
+});
+
+describe('createTodoApp: undo', () => {
+  let clock: FakeClock;
+  let storageLoadMock: Mock<() => string | null>;
+  let storageSaveMock: Mock<(text: string) => boolean>;
+  let viewRenderMock: Mock<(items: readonly TodoItem[]) => void>;
+  let viewItemForMock: Mock<(target: EventTarget | null) => TodoItem | null>;
+  let confirmMock: Mock<(message: string) => boolean>;
+  let input: HTMLInputElement;
+  let addButton: HTMLButtonElement;
+  let clearButton: HTMLButtonElement;
+  let list: HTMLElement;
+  // Настоящая отмена с записывающим тостом: так проверяются и тексты, и срок действия.
+  let toastShow: Mock<(message: ToastMessage) => void>;
+  let undo: Undo;
+  let app: TodoApp;
+  /** Текст в хранилище: то, что вернёт load, — как в настоящем хранилище. */
+  let storedText: string | null;
+
+  function makeView(): TodoView {
+    return {
+      render: viewRenderMock,
+      itemFor: viewItemForMock,
+      focusCheck: () => undefined,
+      actionFor: () => null,
+      isTitle: () => false,
+      isEditing: () => false,
+      beginEdit: () => undefined,
+      endEdit: () => undefined,
+      onEdit: () => undefined,
+      setStorageWarning: () => undefined,
+    };
+  }
+
+  function makeDeps(): TodoAppDependencies {
+    return {
+      input,
+      addButton,
+      clearButton,
+      list,
+      storage: { load: storageLoadMock, save: storageSaveMock },
+      clock,
+      confirmDialog: { confirm: confirmMock },
+      view: makeView(),
+    };
+  }
+
+  function startApp(withUndo: boolean): TodoApp {
+    const deps = makeDeps();
+    const created = createTodoApp(withUndo ? { ...deps, undo } : deps);
+    created.start();
+    return created;
+  }
+
+  function savedTitles(): string[] {
+    const last = storageSaveMock.mock.calls[storageSaveMock.mock.calls.length - 1];
+    const items = last === undefined ? null : parseTodos(last[0]);
+    return items === null ? [] : items.map((item) => item.title);
+  }
+
+  /** Тексты тостов отмены в порядке показа. */
+  function undoLabels(): string[] {
+    return toastShow.mock.calls.map((call) => call[0].text);
+  }
+
+  /** Действие «Отменить» последнего тоста — как нажатие его кнопки. */
+  function clickUndoAction(): void {
+    toastShow.mock.calls.at(-1)?.[0].onAction?.();
+  }
+
+  beforeEach(() => {
+    document.body.innerHTML = '';
+    input = document.createElement('input');
+    addButton = document.createElement('button');
+    clearButton = document.createElement('button');
+    list = document.createElement('ul');
+    document.body.append(input, addButton, list);
+    clock = new FakeClock();
+    storageLoadMock = vi.fn<() => string | null>().mockReturnValue(null);
+    storageSaveMock = vi.fn<(text: string) => boolean>().mockReturnValue(true);
+    viewRenderMock = vi.fn<(items: readonly TodoItem[]) => void>();
+    viewItemForMock = vi.fn<(target: EventTarget | null) => TodoItem | null>().mockReturnValue(null);
+    confirmMock = vi.fn<(message: string) => boolean>().mockReturnValue(true);
+    toastShow = vi.fn<(message: ToastMessage) => void>();
+    undo = createUndo({ show: toastShow, hide: () => undefined }, { ticker: new SilentTicker() });
+    storedText = JSON.stringify([makeItem('Первая'), makeItem('Вторая', 5)]);
+    storageLoadMock.mockImplementation(() => storedText);
+    storageSaveMock.mockImplementation((text) => {
+      storedText = text;
+      return true;
+    });
+    app = startApp(true);
+  });
+
+  afterEach(() => {
+    app.stop();
+  });
+
+  it('the confirmation no longer says the action cannot be undone', () => {
+    expect(CLEAR_CONFIRM_MESSAGE).toBe('Удалить все задачи?');
+  });
+
+  it('clearing the list offers undo; the toast button returns the previous tasks to the storage and the view', () => {
+    const before = app.items();
+
+    clearButton.click();
+
+    expect(confirmMock).toHaveBeenCalledWith(CLEAR_CONFIRM_MESSAGE);
+    expect(app.items()).toEqual([]);
+    expect(savedTitles()).toEqual([]);
+    expect(undoLabels()).toEqual(['Все задачи удалены']);
+    expect(toastShow.mock.calls[0]?.[0]).toEqual(expect.objectContaining({ actionLabel: 'Отменить', durationMs: 7000 }));
+
+    clickUndoAction();
+
+    expect(app.items()).toEqual(before);
+    expect(savedTitles()).toEqual(['Первая', 'Вторая']);
+    expect(viewRenderMock).toHaveBeenLastCalledWith(before);
+    expect(undo.canUndo()).toBe(false);
+  });
+
+  it('a declined confirmation offers nothing to undo', () => {
+    confirmMock.mockReturnValue(false);
+
+    clearButton.click();
+
+    expect(undoLabels()).toEqual([]);
+    expect(app.items().length).toBe(2);
+  });
+
+  it('an empty list is not cleared and offers nothing to undo', () => {
+    storedText = null;
+    app.stop();
+    app = startApp(true);
+
+    clearButton.click();
+
+    expect(confirmMock).not.toHaveBeenCalled();
+    expect(undoLabels()).toEqual([]);
+  });
+
+  it('toggling a task is not offered for undo: it is undone by a second click', () => {
+    viewItemForMock.mockReturnValue(app.items()[0] ?? null);
+
+    list.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
+
+    expect(app.items().find((item) => item.title === 'Первая')?.check).toBe(true);
+    expect(undoLabels()).toEqual([]);
+  });
+
+  it('undo after a restart does nothing: the list was reloaded from the storage', () => {
+    clearButton.click();
+    app.stop();
+    app = startApp(true);
+    storageSaveMock.mockClear();
+
+    clickUndoAction();
+
+    expect(app.items()).toEqual([]);
+    expect(storageSaveMock).not.toHaveBeenCalled();
+    expect(undo.undo()).toBe(false);
+  });
+
+  it('works without undo connected', () => {
+    app.stop();
+    app = startApp(false);
+
+    clearButton.click();
+
+    expect(app.items()).toEqual([]);
+    expect(undoLabels()).toEqual([]);
+  });
+
+  it('the daily list is never cleared as a whole: a click on a clear button offers nothing to undo', () => {
+    app.stop();
+    const daily = createDailyTodoApp({
+      ...makeDeps(),
+      ticker: new SilentTicker(),
+      undo,
+    });
+    daily.start();
+    try {
+      const before = daily.items();
+
+      clearButton.click();
+
+      expect(confirmMock).not.toHaveBeenCalled();
+      expect(daily.items()).toEqual(before);
+      expect(undoLabels()).toEqual([]);
+    } finally {
+      daily.stop();
+    }
+  });
+});
+
+describe('createTodoApp: delete and edit with the real view', () => {
+  let clock: FakeClock;
+  let storedText: string | null;
+  let input: HTMLInputElement;
+  let addButton: HTMLButtonElement;
+  let clearButton: HTMLButtonElement;
+  let list: HTMLElement;
+  let storageWarning: HTMLElement;
+  let toastShow: Mock<(message: ToastMessage) => void>;
+  let undo: Undo;
+  let app: TodoApp;
+
+  function row(index: number): Element | undefined {
+    return list.children[index];
+  }
+
+  /** Кнопка действия строки по классу — как её видит пользователь. */
+  function button(index: number, className: 'todo-edit-button' | 'todo-delete-button'): HTMLButtonElement {
+    const found = row(index)?.querySelector<HTMLButtonElement>(`.${className}`);
+    if (found === null || found === undefined) {
+      throw new Error(`в строке ${index} нет кнопки .${className}`);
+    }
+    return found;
+  }
+
+  function editInput(index: number): HTMLInputElement {
+    const found = row(index)?.querySelector<HTMLInputElement>('.todo-edit');
+    if (found === null || found === undefined) {
+      throw new Error(`в строке ${index} нет поля правки`);
+    }
+    return found;
+  }
+
+  function click(target: Element, detail = 1): void {
+    target.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, detail }));
+  }
+
+  function doubleClick(target: Element): void {
+    target.dispatchEvent(new MouseEvent('dblclick', { bubbles: true, cancelable: true, detail: 2 }));
+  }
+
+  function key(target: Element, key: string): void {
+    target.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }));
+  }
+
+  function savedTitles(): string[] {
+    const items = storedText === null ? null : parseTodos(storedText);
+    return items === null ? [] : items.map((item) => item.title);
+  }
+
+  function undoLabels(): string[] {
+    return toastShow.mock.calls.map((call) => call[0].text);
+  }
+
+  function startApp(): TodoApp {
+    // Новое представление строит строки заново: строки прежнего убираются, как при перезагрузке страницы.
+    list.replaceChildren();
+    const created = createTodoApp({
+      input,
+      addButton,
+      clearButton,
+      list,
+      storage: {
+        load: () => storedText,
+        save: (text) => {
+          storedText = text;
+          return true;
+        },
+      },
+      clock,
+      confirmDialog: { confirm: () => true },
+      undo,
+      view: createTodoView({ list, storageWarning, clearButton }),
+    });
+    created.start();
+    return created;
+  }
+
+  beforeEach(() => {
+    document.body.innerHTML = '';
+    input = document.createElement('input');
+    addButton = document.createElement('button');
+    clearButton = document.createElement('button');
+    list = document.createElement('ul');
+    storageWarning = document.createElement('p');
+    document.body.append(input, addButton, clearButton, list, storageWarning);
+    clock = new FakeClock();
+    storedText = JSON.stringify([makeItem('Первая'), makeItem('Вторая', 1), makeItem('Третья', 2)]);
+    toastShow = vi.fn<(message: ToastMessage) => void>();
+    undo = createUndo({ show: toastShow, hide: () => undefined }, { ticker: new SilentTicker() });
+    app = startApp();
+  });
+
+  afterEach(() => {
+    app.stop();
+    document.body.innerHTML = '';
+  });
+
+  it('each row has the edit and delete buttons; a click on «Удалить» removes only that task', () => {
+    expect(row(0)?.querySelectorAll('.todo-action').length).toBe(2);
+
+    click(button(1, 'todo-delete-button'));
+
+    expect(app.items().map((item) => item.title)).toEqual(['Первая', 'Третья']);
+    expect(savedTitles()).toEqual(['Первая', 'Третья']);
+    expect([...list.querySelectorAll('.todo')].length).toBe(2);
+  });
+
+  it('deleting is offered for undo with the task title; undo returns the task to its place', () => {
+    click(button(0, 'todo-delete-button'));
+
+    expect(undoLabels()).toEqual(['Удалена задача: Первая']);
+
+    toastShow.mock.calls.at(-1)?.[0].onAction?.();
+
+    expect(app.items().map((item) => item.title)).toEqual(['Первая', 'Вторая', 'Третья']);
+    expect(savedTitles()).toEqual(['Первая', 'Вторая', 'Третья']);
+  });
+
+  it('after a delete the focus moves to the check button of the next row', () => {
+    const deleteButton = button(0, 'todo-delete-button');
+    deleteButton.focus();
+
+    click(deleteButton);
+
+    expect(document.activeElement).toBe(row(0)?.querySelector('.todo-check'));
+  });
+
+  it('after deleting the last row the focus moves to the previous one', () => {
+    const deleteButton = button(2, 'todo-delete-button');
+    deleteButton.focus();
+
+    click(deleteButton);
+
+    expect(document.activeElement).toBe(row(1)?.querySelector('.todo-check'));
+  });
+
+  it('after deleting the only task the focus goes to the input field', () => {
+    storedText = JSON.stringify([makeItem('Единственная')]);
+    app.stop();
+    app = startApp();
+    const deleteButton = button(0, 'todo-delete-button');
+    deleteButton.focus();
+
+    click(deleteButton);
+
+    expect(document.activeElement).toBe(input);
+    expect(list.children.length).toBe(0);
+  });
+
+  it('a delete button works even for the repeated click of a double-click', () => {
+    click(button(0, 'todo-delete-button'), 2);
+
+    expect(app.items().length).toBe(2);
+  });
+
+  it('«Изменить» opens the edit field with the title; Enter saves the new title', () => {
+    click(button(1, 'todo-edit-button'));
+    const field = editInput(1);
+    expect(field.value).toBe('Вторая');
+    expect(document.activeElement).toBe(field);
+
+    field.value = '  Вторая (правка)  ';
+    key(field, 'Enter');
+
+    expect(app.items().map((item) => item.title)).toEqual(['Первая', 'Вторая (правка)', 'Третья']);
+    expect(savedTitles()).toEqual(['Первая', 'Вторая (правка)', 'Третья']);
+    expect(list.querySelector('.todo-edit')).toBeNull();
+    expect(row(1)?.querySelector('.todo-title')?.textContent).toBe('Вторая (правка)');
+    expect(document.activeElement).toBe(row(1)?.querySelector('.todo-check'));
+    // Правка — не разрушительное действие: отмены не предлагается.
+    expect(undoLabels()).toEqual([]);
+  });
+
+  it('Escape in the edit field cancels: the title stays as it was', () => {
+    click(button(0, 'todo-edit-button'));
+    const field = editInput(0);
+    field.value = 'Не сохранится';
+
+    key(field, 'Escape');
+
+    expect(app.items()[0]?.title).toBe('Первая');
+    expect(savedTitles()).toEqual(['Первая', 'Вторая', 'Третья']);
+    expect(list.querySelector('.todo-edit')).toBeNull();
+  });
+
+  it('leaving the edit field saves the new title', () => {
+    click(button(0, 'todo-edit-button'));
+    const field = editInput(0);
+    field.value = 'Сохранённая';
+
+    field.dispatchEvent(new Event('blur'));
+
+    expect(app.items()[0]?.title).toBe('Сохранённая');
+    expect(savedTitles()).toEqual(['Сохранённая', 'Вторая', 'Третья']);
+  });
+
+  it('an emptied title in the edit field keeps the former one', () => {
+    click(button(0, 'todo-edit-button'));
+    const field = editInput(0);
+    field.value = '   ';
+
+    key(field, 'Enter');
+
+    expect(app.items()[0]?.title).toBe('Первая');
+    expect(list.querySelector('.todo-edit')).toBeNull();
+  });
+
+  it('a double-click on the title opens the edit field', () => {
+    const title = row(0)?.querySelector('.todo-title');
+    if (title === null || title === undefined) {
+      throw new Error('строка не отрисована');
+    }
+
+    doubleClick(title);
+
+    expect(list.querySelector('.todo-edit')).not.toBeNull();
+    expect(app.items()[0]?.check).toBe(false);
+  });
+
+  it('a double-click outside the title does not open the edit field', () => {
+    doubleClick(row(0)?.querySelector('.todo-check') ?? list);
+
+    expect(list.querySelector('.todo-edit')).toBeNull();
+  });
+
+  it('while editing, a click on the row does not toggle the task', () => {
+    click(button(0, 'todo-edit-button'));
+
+    click(row(0) ?? list);
+
+    expect(app.items()[0]?.check).toBe(false);
+    expect(list.querySelector('.todo-edit')).not.toBeNull();
+  });
+
+  it('the daily list edits and deletes the same way', () => {
+    app.stop();
+    const daily = createDailyTodoApp({
+      input,
+      addButton,
+      clearButton,
+      list,
+      storage: {
+        load: () => storedText,
+        save: (text) => {
+          storedText = text;
+          return true;
+        },
+      },
+      clock,
+      confirmDialog: { confirm: () => true },
+      ticker: new SilentTicker(),
+      undo,
+      view: createTodoView({ list, storageWarning, clearButton }),
+    });
+    list.replaceChildren();
+    daily.start();
+    try {
+      click(button(0, 'todo-delete-button'));
+      click(button(0, 'todo-edit-button'));
+      const field = editInput(0);
+      field.value = 'Вторая (правка)';
+      key(field, 'Enter');
+
+      expect(daily.items().map((item) => item.title)).toEqual(['Вторая (правка)', 'Третья']);
+      expect(undoLabels()).toEqual(['Удалена задача: Первая']);
+    } finally {
+      daily.stop();
+    }
   });
 });

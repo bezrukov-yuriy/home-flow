@@ -5,8 +5,11 @@
  */
 
 :root {
+  /* Без light-dark() (старый браузер) остаётся тёмная палитра исходной страницы */
+  color-scheme: dark;
   --color-bg: #1a1a2e;
   --color-surface: #16213e;
+  --color-surface-2: #3a3a5a;
   --color-border: #0f3460;
   --color-text: #e0e0e0;
   --color-text-muted: #aaaaaa;
@@ -16,7 +19,65 @@
   --color-next-bg: #1a2e1a;
   --color-warning: #ffb74d;
   --color-warning-bg: #2b2416;
+  --color-info-bg: #202d42;
+  --color-danger: #ff7b72;
+  --color-danger-bg: #3a1f22;
+  --color-success: #62d47a;
+  /* Текст на фоне акцента */
+  --color-on-accent: #0f2233;
+  /* Насыщенный фон (кнопка-отметка) и текст на нём */
+  --color-strong: #ffffff;
+  --color-on-strong: #000000;
+  --hover-bg: rgba(255, 255, 255, 0.08);
+  --overlay: rgba(0, 0, 0, 0.6);
+  --shadow-1: 0 8px 24px rgba(0, 0, 0, 0.4);
+  --focus-ring: var(--color-accent);
+
+  --radius-sm: 6px;
   --radius: 8px;
+  --radius-lg: 14px;
+
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 20px;
+  --space-6: 24px;
+
+  --duration-fast: 120ms;
+  --duration-base: 200ms;
+  --duration-slow: 300ms;
+}
+
+/* Светлая и тёмная палитра: первое значение выбирается при светлой color-scheme страницы,
+   второе — при тёмной. Тему ставит приложение (app/createAppearanceApp.ts) — настройка `theme`
+   или тема системы; до его запуска и без JavaScript страница следует системе. */
+@supports (color: light-dark(white, black)) {
+  :root {
+    color-scheme: light dark;
+    --color-bg: light-dark(#f5f6fa, #1a1a2e);
+    --color-surface: light-dark(#ffffff, #16213e);
+    --color-surface-2: light-dark(#e9ecf3, #3a3a5a);
+    --color-border: light-dark(#d3d8e3, #0f3460);
+    --color-text: light-dark(#1f2430, #e0e0e0);
+    --color-text-muted: light-dark(#5b6270, #aaaaaa);
+    --color-heading: light-dark(#12161f, #ffffff);
+    --color-accent: light-dark(#006a99, #53d8fb);
+    --color-next: light-dark(#1d6f2b, #4caf50);
+    --color-next-bg: light-dark(#e6f4e8, #1a2e1a);
+    --color-warning: light-dark(#8a4b00, #ffb74d);
+    --color-warning-bg: light-dark(#fff3e0, #2b2416);
+    --color-info-bg: light-dark(#e2f1f9, #202d42);
+    --color-danger: light-dark(#b3261e, #ff7b72);
+    --color-danger-bg: light-dark(#fdecea, #3a1f22);
+    --color-success: light-dark(#1d7a34, #62d47a);
+    --color-on-accent: light-dark(#ffffff, #0f2233);
+    --color-strong: light-dark(#1f2430, #ffffff);
+    --color-on-strong: light-dark(#ffffff, #000000);
+    --hover-bg: light-dark(rgba(18, 22, 31, 0.07), rgba(255, 255, 255, 0.08));
+    --overlay: light-dark(rgba(18, 22, 31, 0.45), rgba(0, 0, 0, 0.6));
+    --shadow-1: light-dark(0 8px 24px rgba(18, 22, 31, 0.14), 0 8px 24px rgba(0, 0, 0, 0.4));
+  }
 }
 
 *,
@@ -34,7 +95,64 @@ body {
   font-family: system-ui, sans-serif;
   background: var(--color-bg);
   color: var(--color-text);
+  /* Отступы от краёв экрана: с viewport-fit=cover страница заходит под вырезы и Home-индикатор,
+     поэтому к отступу прибавляются безопасные зоны (там, где их нет, — 0) */
   padding: 20px;
+  padding-top: calc(20px + env(safe-area-inset-top, 0px));
+  padding-right: calc(20px + env(safe-area-inset-right, 0px));
+  padding-bottom: calc(20px + env(safe-area-inset-bottom, 0px));
+  padding-left: calc(20px + env(safe-area-inset-left, 0px));
+}
+
+/* Контент — колонка по центру: на широком экране карточки не растягиваются на всю ширину */
+main {
+  max-width: 800px;
+  margin-inline: auto;
+}
+
+/* Системные элементы страницы: полоса прокрутки и штатные флажки — в цветах темы */
+html {
+  scrollbar-color: var(--color-border) var(--color-bg);
+  accent-color: var(--color-accent);
+}
+
+/* Интерактивные элементы: касание срабатывает сразу (без задержки двойного нажатия)
+   и без вспышки нажатия */
+button,
+input,
+textarea,
+select,
+a,
+label,
+[role="button"],
+[role="tab"] {
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+}
+
+button {
+  font-family: inherit;
+}
+
+/* Нажатие: кнопка слегка сжимается — сразу видно, что нажатие принято */
+button:not(:disabled):not(.auth-password-toggle):active {
+  transform: scale(0.97);
+}
+
+/* Пустые состояния: «На сегодня событий нет», «Задач нет», «Список пуст» — соседи списков,
+   а не их дети; показываются, когда список пуст (emptyState у представлений) */
+.empty-state {
+  margin: 0 0 24px;
+  padding: 24px 16px;
+  color: var(--color-text-muted);
+  font-size: 15px;
+  text-align: center;
+  border: 1px dashed var(--color-border);
+  border-radius: var(--radius-lg);
+}
+
+.empty-state[hidden] {
+  display: none;
 }
 
 h1 {
@@ -63,15 +181,14 @@ h1 {
   gap: 8px;
 }
 
-/* На узком экране кнопки не помещаются рядом с вкладками и встают строкой выше */
+/* На узком экране (телефон) вкладки уходят вниз экрана — см. блок «Телефон» ниже;
+   здесь остаётся только строка кнопок аккаунта и конфигурации */
 
 @media (max-width: 560px) {
   .topbar {
     grid-template-columns: 1fr;
-    grid-template-areas:
-      "tools"
-      "tabs";
-    row-gap: 12px;
+    grid-template-areas: "tools";
+    margin-bottom: 16px;
   }
 }
 
@@ -101,13 +218,10 @@ h1 {
   display: none;
 }
 
-/* На узком экране вкладки теснее, чтобы три уместились в строку */
-
-@media (max-width: 560px) {
-  .tab {
-    padding: 10px;
-    font-size: 15px;
-  }
+/* Значок вкладки показан только в нижней панели телефона (блок «Телефон» ниже):
+   на десктопе вкладка — текст, как в исходной странице */
+.tab-icon {
+  display: none;
 }
 
 .tab:focus-visible,
@@ -128,8 +242,10 @@ h1 {
 .auth-password-toggle:focus-visible,
 .account-status-toggle:focus-visible,
 .account-menu-button:focus-visible,
-.tabs-setting-check:focus-visible {
-  outline: 2px solid var(--color-accent);
+.tabs-setting-check:focus-visible,
+.toast-action:focus-visible,
+.skip-link:focus-visible {
+  outline: 2px solid var(--focus-ring);
   outline-offset: 2px;
 }
 
@@ -169,11 +285,19 @@ h1 {
   border-color: var(--color-accent);
 }
 
-.icon-button .icon {
+/* Иконки интерфейса (ui/icons.ts): SVG в цвете элемента, по умолчанию 20 px;
+   кнопки, их содержащие, — центрируют иконку сами */
+
+.icon {
   display: block;
+  flex: none;
+  width: 20px;
+  height: 20px;
 }
 
-/* Поля ввода списков: общее оформление, у каждого поля своя высота */
+/* Поля ввода списков: общее оформление. Высота — по содержимому (field-sizing: content):
+   от min-height до 60 % высоты экрана, дальше поле прокручивается. Браузер без field-sizing
+   показывает поле фиксированной высоты — как прежде. */
 
 .list-input {
   width: 100%;
@@ -187,14 +311,28 @@ h1 {
   resize: vertical;
 }
 
-/* Поле ввода расписания */
-
-.schedule-input {
-  height: 300px;
+@supports (field-sizing: content) {
+  .list-input {
+    field-sizing: content;
+    min-height: 140px;
+    max-height: 60vh;
+    max-height: 60dvh;
+  }
 }
 
+/* Запасная высота — только браузеру без field-sizing */
+@supports not (field-sizing: content) {
+  .schedule-input {
+    height: 300px;
+  }
+
+  .purchases-input {
+    height: 180px;
+  }
+}
+
+/* Фокус: рамка в цвете акцента и кольцо фокуса (правило :focus-visible выше) */
 .list-input:focus {
-  outline: none;
   border-color: var(--color-accent);
 }
 
@@ -222,7 +360,7 @@ h1 {
 
 .notice-info {
   color: var(--color-accent);
-  background: #202d42;
+  background: var(--color-info-bg);
 }
 
 .issues {
@@ -249,11 +387,16 @@ h1 {
   font-family: monospace;
 }
 
-/* Список событий — в панели идёт первым, поле ввода расположено под ним */
+/* Список событий — в панели идёт первым, поле ввода расположено под ним.
+   Пустой список высоты не занимает — сообщение пустого состояния идёт сразу под ним */
 
 .events {
   margin-bottom: 24px;
   list-style: none;
+}
+
+.events:empty {
+  margin-bottom: 0;
 }
 
 .event {
@@ -269,7 +412,13 @@ h1 {
     color 0.3s;
 }
 
+/* Ближайшее событие: название на одной строке, под ним — крупный отсчёт.
+   Цифры одной ширины (tabular-nums): отсчёт не дёргается, когда меняются цифры */
 .event.next {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 4px;
+  padding: 14px 16px;
   font-weight: 700;
   color: var(--color-next);
   background: var(--color-next-bg);
@@ -295,10 +444,88 @@ h1 {
   flex: 1;
 }
 
+/* Прошедшие события: свёрнутый блок «Прошедшие сегодня · N» под списком будущих;
+   его строки — приглушённые карточки без отсчёта */
+
+.events-past {
+  margin-bottom: 24px;
+}
+
+.events-past[hidden],
+.events-history[hidden] {
+  display: none;
+}
+
+.events-past-toggle {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 8px 16px;
+  color: var(--color-text-muted);
+  font-family: inherit;
+  font-size: 14px;
+  font-weight: 600;
+  background: none;
+  border: 0;
+  border-radius: var(--radius);
+  cursor: pointer;
+}
+
+.events-past-toggle:hover {
+  color: var(--color-text);
+  background: var(--hover-bg);
+}
+
+.events-past-marker {
+  display: inline-flex;
+  flex: none;
+  width: 16px;
+  color: var(--color-accent);
+}
+
+.events-past-marker .icon {
+  width: 16px;
+  height: 16px;
+  transition: transform var(--duration-base);
+}
+
+.events-past-toggle[aria-expanded="false"] .events-past-marker .icon {
+  transform: rotate(-90deg);
+}
+
+.events-past-count {
+  font-variant-numeric: tabular-nums;
+}
+
+.events-history {
+  margin: 4px 0 0;
+}
+
+.event.past {
+  padding: 8px 16px;
+  color: var(--color-text-muted);
+}
+
+.event.past .event-time,
+.event.past .event-emoji {
+  opacity: 0.6;
+}
+
+.event.past .event-label {
+  color: var(--color-text-muted);
+}
+
 .event-remaining {
   color: var(--color-accent);
   font-size: 14px;
   white-space: nowrap;
+}
+
+.event.next .event-remaining {
+  font-size: 30px;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.15;
 }
 
 /* Задачи */
@@ -321,16 +548,18 @@ h1 {
 }
 
 .todo-input:focus {
-  outline: none;
   border-color: var(--color-accent);
 }
 
+/* Кнопка добавления задачи — иконка «плюс»; по высоте равна полю рядом */
 .todo-add-button {
   flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   width: 46px;
-  font-family: inherit;
-  font-size: 24px;
-  line-height: 1;
+  padding: 0;
+  color: var(--color-text-muted);
   background: var(--color-surface);
   border: 1px solid var(--color-border);
   border-radius: var(--radius);
@@ -338,12 +567,22 @@ h1 {
 }
 
 .todo-add-button:hover {
+  color: var(--color-heading);
   border-color: var(--color-accent);
+}
+
+.todo-add-button .icon {
+  width: 22px;
+  height: 22px;
 }
 
 .todo-list {
   margin-top: 16px;
   list-style: none;
+}
+
+.todo-list:empty {
+  margin-top: 0;
 }
 
 /* Строка задачи целиком отмечает задачу по клику — не только галочка */
@@ -360,7 +599,9 @@ h1 {
   cursor: pointer;
 }
 
-/* Кнопка-отметка — чёрно-белая: белый круг с галочкой; у выполненной задачи инвертируется */
+/* Кнопка-отметка — монохромная: круг с галочкой в цвете текста; у выполненной задачи
+   заливается насыщенным фоном, галочка — контрастным цветом (в тёмной теме — белый круг
+   с чёрной галочкой, как в исходной странице, в светлой — тёмный круг с белой) */
 
 .todo-check {
   flex: none;
@@ -374,20 +615,25 @@ h1 {
   font-size: 16px;
   font-weight: 700;
   line-height: 1;
-  color: #ffffff;
+  color: var(--color-strong);
   background-color: transparent;
-  border: 2px solid #ffffff;
+  border: 2px solid var(--color-strong);
   border-radius: 50%;
   cursor: pointer;
 }
 
 .todo-check:hover {
-  background-color: #3a3a5a;
+  background-color: var(--color-surface-2);
 }
 
 .todo-check[aria-pressed="true"] {
-  color: #000000;
-  background-color: #ffffff;
+  color: var(--color-on-strong);
+  background-color: var(--color-strong);
+}
+
+.todo-check .icon {
+  width: 16px;
+  height: 16px;
 }
 
 .todo-title {
@@ -399,6 +645,69 @@ h1 {
 .todo.done .todo-title {
   color: var(--color-text-muted);
   text-decoration: line-through;
+}
+
+/* Кнопки действий строки — «Изменить» и «Удалить»: на десктопе видны при наведении на строку
+   и когда фокус внутри строки (в том числе на самих кнопках), на телефоне — всегда */
+
+.todo-actions {
+  display: inline-flex;
+  flex: none;
+  gap: 4px;
+  margin: -6px -8px -6px 0;
+  opacity: 0;
+  transition: opacity var(--duration-fast);
+}
+
+.todo:hover .todo-actions,
+.todo:focus-within .todo-actions {
+  opacity: 1;
+}
+
+.todo-action {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  color: var(--color-text-muted);
+  background: none;
+  border: 0;
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+}
+
+.todo-action:hover {
+  color: var(--color-heading);
+  background: var(--hover-bg);
+}
+
+.todo-action.todo-delete-button:hover {
+  color: var(--color-danger);
+  background: var(--color-danger-bg);
+}
+
+.todo-action .icon {
+  width: 16px;
+  height: 16px;
+}
+
+/* Правка названия: поле вместо текста; строка с полем не выглядит нажимаемой */
+.todo:has(.todo-edit) {
+  cursor: default;
+}
+
+.todo-edit {
+  flex: 1;
+  min-width: 0;
+  padding: 4px 8px;
+  margin: -5px -9px;
+  font: inherit;
+  color: var(--color-text);
+  background: var(--color-bg);
+  border: 1px solid var(--color-accent);
+  border-radius: var(--radius-sm);
 }
 
 /* «Очистить всё» — под списком справа; пока список пуст, кнопка недоступна */
@@ -420,9 +729,11 @@ h1 {
   cursor: pointer;
 }
 
+/* «Очистить всё» — под списком справа, опасная кнопка: пока список пуст, она недоступна */
 .todo-clear:hover:not(:disabled) {
-  color: var(--color-warning);
-  border-color: var(--color-warning);
+  color: var(--color-danger);
+  border-color: var(--color-danger);
+  background: var(--color-danger-bg);
 }
 
 .todo-clear:disabled {
@@ -432,11 +743,13 @@ h1 {
 
 /* Покупки — список продуктов над полем ввода списка, как у расписания */
 
-/* Строка над списком: справа кнопки «Скопировать некупленное» и «Выделить все»; пока нечего копировать
-   или список пуст, соответствующая кнопка недоступна */
+/* Строка над списком: слева кнопка «Скопировать некупленное», справа — иконка «Выделить все»
+   и кнопка «Очистить купленное»; пока нечего копировать или список пуст, соответствующая кнопка
+   недоступна */
 
 .shopping-toolbar {
   display: flex;
+  flex-wrap: wrap;
   justify-content: flex-end;
   gap: 8px;
   margin-bottom: 6px;
@@ -463,6 +776,17 @@ h1 {
   cursor: default;
 }
 
+/* Та же кнопка одной иконкой, без текста — «Выделить все» / «Снять выделение»: квадрат
+   по высоте соседних кнопок; имя и подсказку ставит представление */
+.shopping-tool-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 40px;
+  min-height: 40px;
+  padding: 0;
+}
+
 /* Сообщение о копировании списка: между строкой кнопок и списком, тем же блоком, что сообщения конфигурации */
 
 .shopping-copy-notice {
@@ -472,6 +796,10 @@ h1 {
 .purchases {
   margin-bottom: 24px;
   list-style: none;
+}
+
+.purchases:empty {
+  margin-bottom: 0;
 }
 
 /* Группа продуктов одной категории: кнопка-заголовок (клик сворачивает и разворачивает группу)
@@ -502,11 +830,22 @@ h1 {
   border-color: var(--color-accent);
 }
 
+/* Значок-стрелка заголовка группы: развёрнутая — вниз, свёрнутая — повёрнута на 90° влево */
 .purchase-section-marker {
   flex: none;
-  width: 1em;
+  display: inline-flex;
+  width: 16px;
   color: var(--color-accent);
-  text-align: center;
+}
+
+.purchase-section-marker .icon {
+  width: 16px;
+  height: 16px;
+  transition: transform var(--duration-base);
+}
+
+.purchase-section-toggle[aria-expanded="false"] .purchase-section-marker .icon {
+  transform: rotate(-90deg);
 }
 
 .purchase-section-title {
@@ -558,13 +897,55 @@ h1 {
   cursor: pointer;
 }
 
+/* Флажок «куплено»: оформлен сам (appearance: none) — квадрат с галочкой в цвете акцента;
+   input.purchase-check остаётся настоящим флажком: клавиатура и программы чтения с экрана
+   работают с ним как обычно. В режиме принудительных цветов — штатный флажок */
+
 .purchase-check {
+  appearance: none;
   flex: none;
-  width: 20px;
-  height: 20px;
+  display: inline-grid;
+  place-content: center;
+  width: 22px;
+  height: 22px;
   margin: 0;
-  accent-color: var(--color-accent);
+  background: var(--color-surface);
+  border: 2px solid var(--color-text-muted);
+  border-radius: var(--radius-sm);
   cursor: pointer;
+}
+
+.purchase-check::before {
+  content: '';
+  width: 12px;
+  height: 12px;
+  background: var(--color-on-accent);
+  clip-path: polygon(14% 44%, 0 65%, 50% 100%, 100% 16%, 80% 0%, 43% 62%);
+  transform: scale(0);
+  transition: transform var(--duration-fast);
+}
+
+.purchase-check:hover {
+  border-color: var(--color-accent);
+}
+
+.purchase-check:checked {
+  background: var(--color-accent);
+  border-color: var(--color-accent);
+}
+
+.purchase-check:checked::before {
+  transform: scale(1);
+}
+
+@media (forced-colors: active) {
+  .purchase-check {
+    appearance: auto;
+  }
+
+  .purchase-check::before {
+    content: none;
+  }
 }
 
 .purchase-name {
@@ -594,11 +975,69 @@ h1 {
   margin-left: 5px;
 }
 
+/* Единицы — поле: правятся прямо в строке; без единиц поле пустое с подсказкой «ед.» */
 .purchase-unit {
   flex: none;
-  min-width: 72px;
+  width: 84px;
+  padding: 6px 8px;
   color: var(--color-text-muted);
+  background: var(--color-bg);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius);
+  font-family: inherit;
   font-size: 14px;
+}
+
+.purchase-unit::placeholder {
+  color: var(--color-text-muted);
+  opacity: 0.6;
+}
+
+/* «Удалить» — кнопка-иконка в конце строки: на десктопе видна при наведении на строку
+   и когда фокус внутри неё, на телефоне — всегда */
+.purchase-delete {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  margin: -6px -8px -6px 0;
+  padding: 0;
+  color: var(--color-text-muted);
+  background: none;
+  border: 0;
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+  opacity: 0;
+  transition: opacity var(--duration-fast);
+}
+
+.purchase:hover .purchase-delete,
+.purchase:focus-within .purchase-delete {
+  opacity: 1;
+}
+
+.purchase-delete:hover {
+  color: var(--color-danger);
+  background: var(--color-danger-bg);
+}
+
+.purchase-delete .icon {
+  width: 16px;
+  height: 16px;
+}
+
+/* Правка названия: поле вместо текста */
+.purchase-rename {
+  flex: 1;
+  min-width: 0;
+  padding: 4px 8px;
+  font: inherit;
+  color: var(--color-text);
+  background: var(--color-bg);
+  border: 1px solid var(--color-accent);
+  border-radius: var(--radius-sm);
 }
 
 .purchase.done .purchase-name {
@@ -629,12 +1068,6 @@ h1 {
 
 .purchase-group-list {
   list-style: none;
-}
-
-/* Поле ввода списка покупок */
-
-.purchases-input {
-  height: 180px;
 }
 
 /* На узком экране строка продукта теснее, чтобы название не сжималось в «столбик» */
@@ -710,6 +1143,16 @@ h1 {
   color: var(--color-text-muted);
 }
 
+/* Иконка индикатора: 16 px; пока идёт синхронизация — вращается */
+.account-status-icon .icon {
+  width: 16px;
+  height: 16px;
+}
+
+.account-status-icon[data-icon="refresh-cw"] .icon {
+  animation: auth-spin 1.4s linear infinite;
+}
+
 .account-status[data-status="syncing"] {
   color: var(--color-accent);
 }
@@ -742,7 +1185,7 @@ h1 {
 }
 
 .account-status-toggle:hover {
-  background: rgba(255, 255, 255, 0.08);
+  background: var(--hover-bg);
 }
 
 /* Всплывающий текст статуса: от левого края индикатора, не шире блока кнопок и 320 px.
@@ -761,7 +1204,7 @@ h1 {
   background: var(--color-surface);
   border: 1px solid var(--color-border);
   border-radius: var(--radius);
-  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.4);
+  box-shadow: var(--shadow-1);
 }
 
 /* Кнопка аккаунта: значок и, когда есть вход, адрес email */
@@ -784,13 +1227,44 @@ h1 {
   display: none;
 }
 
+/* Всплывающие блоки (меню аккаунта, текст статуса) появляются и уходят плавно:
+   открываются от @starting-style (прозрачные, чуть выше), закрываются тем же переходом —
+   display меняется в его конце (allow-discrete). Скрытый блок не ловит нажатия.
+   Браузер без этих средств показывает и прячет блок мгновенно */
+
+.account-menu,
+.account-status-popup {
+  opacity: 1;
+  transform: none;
+  transition:
+    opacity var(--duration-fast),
+    transform var(--duration-fast),
+    display var(--duration-fast) allow-discrete;
+}
+
+.account-menu[hidden],
+.account-status-popup[hidden] {
+  opacity: 0;
+  transform: translateY(-4px);
+  pointer-events: none;
+}
+
+@starting-style {
+  .account-menu,
+  .account-status-popup {
+    opacity: 0;
+    transform: translateY(-4px);
+  }
+}
+
 .account-email {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
-/* На узком экране кнопки стоят строкой выше вкладок: адрес email укорачивается, чтобы три кнопки уместились */
+/* На телефоне над нижней панелью вкладок остаётся строка кнопок: адрес email укорачивается,
+   чтобы кнопка аккаунта и кнопки конфигурации уместились в ней */
 @media (max-width: 560px) {
   .account-button {
     max-width: 150px;
@@ -822,7 +1296,7 @@ h1 {
   background: var(--color-surface);
   border: 1px solid var(--color-border);
   border-radius: var(--radius);
-  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.4);
+  box-shadow: var(--shadow-1);
 }
 
 .account-menu-button {
@@ -843,7 +1317,10 @@ h1 {
   background: var(--color-bg);
 }
 
-/* Окно аккаунта: вход, регистрация, восстановление пароля, вопрос о данных */
+/* Окно аккаунта: вход, регистрация, восстановление пароля, вопрос о данных.
+   Появление и уход — плавные (opacity и сдвиг): открытие начинается от @starting-style,
+   закрытие доигрывает до конца, потому что display переходит в конце перехода
+   (allow-discrete). Браузер без них показывает и прячет окно мгновенно. */
 
 .auth-dialog {
   width: min(420px, calc(100vw - 32px));
@@ -854,11 +1331,45 @@ h1 {
   color: var(--color-text);
   background: var(--color-surface);
   border: 1px solid var(--color-border);
-  border-radius: var(--radius);
+  border-radius: var(--radius-lg);
+  opacity: 0;
+  transform: translateY(10px);
+  transition:
+    opacity var(--duration-base),
+    transform var(--duration-base),
+    overlay var(--duration-base) allow-discrete,
+    display var(--duration-base) allow-discrete;
+}
+
+.auth-dialog[open] {
+  opacity: 1;
+  transform: none;
+}
+
+@starting-style {
+  .auth-dialog[open] {
+    opacity: 0;
+    transform: translateY(10px);
+  }
 }
 
 .auth-dialog::backdrop {
-  background: rgba(0, 0, 0, 0.6);
+  background: var(--overlay);
+  opacity: 0;
+  transition:
+    opacity var(--duration-base),
+    overlay var(--duration-base) allow-discrete,
+    display var(--duration-base) allow-discrete;
+}
+
+.auth-dialog[open]::backdrop {
+  opacity: 1;
+}
+
+@starting-style {
+  .auth-dialog[open]::backdrop {
+    opacity: 0;
+  }
 }
 
 .auth-dialog-body {
@@ -904,7 +1415,6 @@ h1 {
 }
 
 .auth-field input:focus {
-  outline: none;
   border-color: var(--color-accent);
 }
 
@@ -942,15 +1452,8 @@ h1 {
 
 .auth-password-toggle .icon {
   display: block;
-}
-
-/* Пароль скрыт — открытый глаз (показать); пароль виден — перечёркнутый (скрыть) */
-.auth-password-slash {
-  display: none;
-}
-
-.auth-password-toggle[aria-pressed="true"] .auth-password-slash {
-  display: block;
+  width: 18px;
+  height: 18px;
 }
 
 .auth-hint {
@@ -1000,8 +1503,17 @@ h1 {
 
 .auth-button-primary {
   width: 100%;
-  color: var(--color-heading);
+  font-weight: 600;
+  color: var(--color-on-accent);
+  background: var(--color-accent);
   border-color: var(--color-accent);
+}
+
+.auth-button-primary:hover:not(:disabled) {
+  color: var(--color-on-accent);
+  background: var(--color-accent);
+  border-color: var(--color-accent);
+  filter: brightness(1.1);
 }
 
 .auth-choice + .auth-choice,
@@ -1037,22 +1549,28 @@ h1 {
   color: var(--color-heading);
 }
 
+/* Кнопка закрытия окна — иконка «крестик»; выше лоадера, чтобы окно можно было закрыть во время запроса */
 .auth-close {
   position: absolute;
   top: 10px;
   right: 10px;
-  /* Выше лоадера: окно можно закрыть, пока идёт запрос */
   z-index: 2;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   width: 32px;
   height: 32px;
-  font-family: inherit;
-  font-size: 20px;
-  line-height: 1;
+  padding: 0;
   color: var(--color-text-muted);
   background: none;
   border: 0;
   border-radius: var(--radius);
   cursor: pointer;
+}
+
+.auth-close .icon {
+  width: 18px;
+  height: 18px;
 }
 
 .auth-close:hover {
@@ -1102,8 +1620,19 @@ h1 {
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .auth-spinner {
+  .auth-spinner,
+  .account-status-icon[data-icon="refresh-cw"] .icon {
     animation-duration: 2s;
+  }
+
+  .purchase-section-marker .icon,
+  .events-past-marker .icon,
+  .purchase-check::before,
+  .auth-dialog,
+  .auth-dialog::backdrop,
+  .account-menu,
+  .account-status-popup {
+    transition: none;
   }
 }
 
@@ -1151,4 +1680,289 @@ h1 {
 
 .tabs-setting-locked .tabs-setting-label:hover {
   border-color: var(--color-border);
+}
+
+/* Телефон (≤560 px): вкладки — закреплённая панель внизу экрана, видимые вкладки делят её
+   на равные ячейки «значок + подпись» (.tab-icon и .tab-label); скрытые вкладки места не занимают.
+   Сверху остаются кнопки аккаунта и конфигурации. Body получает нижний отступ под панель,
+   чтобы последняя строка списка не осталась под ней; фокус и якоря тоже учитывают панель. */
+
+@media (max-width: 560px) {
+  :root {
+    --page-pad: 12px;
+    --tabbar-height: 60px;
+  }
+
+  html {
+    scroll-padding-bottom: calc(var(--page-pad) + var(--tabbar-height) + env(safe-area-inset-bottom, 0px));
+  }
+
+  body {
+    padding: var(--page-pad);
+    padding-top: calc(var(--page-pad) + env(safe-area-inset-top, 0px));
+    padding-right: calc(var(--page-pad) + env(safe-area-inset-right, 0px));
+    padding-bottom: calc(var(--page-pad) + var(--tabbar-height) + env(safe-area-inset-bottom, 0px));
+    padding-left: calc(var(--page-pad) + env(safe-area-inset-left, 0px));
+  }
+
+  .tabs {
+    position: fixed;
+    right: 0;
+    bottom: 0;
+    left: 0;
+    z-index: 20;
+    display: grid;
+    grid-auto-flow: column;
+    grid-auto-columns: 1fr;
+    gap: 0;
+    padding: 0 env(safe-area-inset-right, 0px) env(safe-area-inset-bottom, 0px) env(safe-area-inset-left, 0px);
+    background: var(--color-surface);
+    border-top: 1px solid var(--color-border);
+  }
+
+  .tab {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 2px;
+    /* Высота ячейки — на две строки подписи: «Ежедневные задачи» переносится */
+    min-height: var(--tabbar-height);
+    padding: 4px 2px;
+    font-size: 12px;
+    line-height: 1.15;
+    text-align: center;
+    background: none;
+    border: 0;
+    border-radius: 0;
+    touch-action: manipulation;
+  }
+
+  .tab:hover {
+    background: var(--hover-bg);
+  }
+
+  /* Активная вкладка — цветом акцента и полосой по верхнему краю панели */
+  .tab[aria-selected="true"] {
+    color: var(--color-accent);
+    box-shadow: inset 0 2px 0 0 var(--color-accent);
+  }
+
+  .tab:focus-visible {
+    outline-offset: -2px;
+  }
+
+  .tab-icon {
+    display: inline-flex;
+    width: 22px;
+    height: 22px;
+    color: currentColor;
+  }
+
+  .tab-icon .icon {
+    width: 22px;
+    height: 22px;
+  }
+
+  /* Подпись всегда высотой в две строки (2 × line-height 1.15): однострочная стоит в ней
+     по центру, поэтому значки и первые строки подписей во всех ячейках — на одной высоте */
+  .tab-label {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    min-height: 2.3em;
+    max-width: 100%;
+    text-align: center;
+    overflow-wrap: anywhere;
+  }
+
+  /* Цель нажатия — не меньше 44 px: кнопки-иконки верхней строки, кнопка-иконка «Выделить все»
+     в покупках, кнопка закрытия окна, кнопка-отметка задачи и значок статуса */
+  .icon-button,
+  .shopping-tool-icon {
+    width: 44px;
+    min-height: 44px;
+  }
+
+  /* Кнопка аккаунта шире иконки: рядом со значком — «Войти» или адрес email */
+  .icon-button.account-button {
+    width: auto;
+  }
+
+  .auth-close {
+    top: 6px;
+    right: 6px;
+    width: 44px;
+    height: 44px;
+  }
+
+  .auth-password-toggle {
+    width: 44px;
+  }
+
+  .todo-check {
+    width: 32px;
+    height: 32px;
+  }
+
+  .account-status-toggle {
+    min-width: 44px;
+  }
+
+  /* Кнопки действий строки задачи на телефоне видны всегда */
+  .todo-actions {
+    opacity: 1;
+  }
+
+  .todo-action {
+    width: 40px;
+    height: 40px;
+  }
+
+  /* Строка продукта: количество и единицы уже, «Удалить» видна всегда */
+  .purchase {
+    gap: 8px;
+  }
+
+  .purchase-count {
+    width: 64px;
+  }
+
+  .purchase-unit {
+    width: 56px;
+  }
+
+  .purchase-delete {
+    width: 40px;
+    height: 40px;
+    opacity: 1;
+  }
+}
+
+/* Доступность ------------------------------------------------------------------------------------ */
+
+/* Ссылка «перейти к содержимому»: первая в обходе Tab, скрыта, пока не получит фокус */
+.skip-link {
+  position: fixed;
+  top: -100px;
+  left: 0;
+  z-index: 40;
+  padding: 10px 16px;
+  color: var(--color-on-accent);
+  font-weight: 600;
+  text-decoration: none;
+  background: var(--color-accent);
+  border-radius: var(--radius);
+}
+
+.skip-link:focus {
+  top: calc(8px + env(safe-area-inset-top, 0px));
+  left: calc(8px + env(safe-area-inset-left, 0px));
+}
+
+/* Режим принудительных цветов (высокая контрастность): цвета уходят, признаки остаются —
+ * активная вкладка выделяется рамкой, у блоков — явная граница */
+@media (forced-colors: active) {
+  .tab[aria-selected="true"] {
+    outline: 2px solid Highlight;
+    outline-offset: -4px;
+  }
+
+  .auth-dialog,
+  .account-menu,
+  .account-status-popup,
+  .toast,
+  .empty-state {
+    border: 1px solid CanvasText;
+  }
+}
+
+/* Тосты: короткие сообщения внизу по центру, над контентом. Область не ловит нажатия,
+   тост — ловит: на нём может быть кнопка действия. Появление — от @starting-style,
+   уход — тем же переходом (allow-discrete); на телефоне тост выше панели вкладок */
+
+.toasts {
+  position: fixed;
+  right: 0;
+  bottom: calc(20px + env(safe-area-inset-bottom, 0px));
+  left: 0;
+  z-index: 30;
+  display: flex;
+  justify-content: center;
+  padding: 0 16px;
+  pointer-events: none;
+}
+
+.toast {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  max-width: min(480px, 100%);
+  padding: 12px 16px;
+  color: var(--color-heading);
+  font-size: 14px;
+  line-height: 1.4;
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-1);
+  opacity: 1;
+  transform: none;
+  transition:
+    opacity var(--duration-base),
+    transform var(--duration-base),
+    display var(--duration-base) allow-discrete;
+  pointer-events: auto;
+}
+
+.toast[hidden] {
+  display: none;
+  opacity: 0;
+  transform: translateY(8px);
+}
+
+@starting-style {
+  .toast {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+}
+
+.toast-text {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.toast-action {
+  flex: none;
+  padding: 6px 10px;
+  color: var(--color-accent);
+  font-family: inherit;
+  font-size: 14px;
+  font-weight: 600;
+  background: none;
+  border: 0;
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+}
+
+.toast-action:hover {
+  background: var(--hover-bg);
+}
+
+.toast-action[hidden] {
+  display: none;
+}
+
+@media (max-width: 560px) {
+  .toasts {
+    bottom: calc(var(--page-pad) + var(--tabbar-height) + env(safe-area-inset-bottom, 0px) + 8px);
+    padding: 0 var(--page-pad);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .toast {
+    transition: none;
+  }
 }

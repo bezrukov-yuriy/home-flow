@@ -2,7 +2,7 @@
 <html lang="ru">
   <head>
     <meta charset="utf-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
       <meta
       name="description"
       content="Режим дня: ближайшее событие распорядка, сколько до него осталось, список задач, ежедневные задачи и список покупок"
@@ -20,7 +20,9 @@
     <link rel="stylesheet" href="/src/styles.css" />
   </head>
   <body>
-    <main>
+    <a class="skip-link" href="#main">Перейти к содержимому</a>
+
+    <main id="main" tabindex="-1">
       <h1 class="visually-hidden">Режим дня</h1>
 
       <div class="topbar">
@@ -33,7 +35,8 @@
             aria-selected="true"
             aria-controls="panel-schedule"
           >
-            Режим дня
+            <span class="tab-icon" aria-hidden="true"><i data-lucide="clock" aria-hidden="true"></i></span>
+            <span class="tab-label">Режим дня</span>
           </button>
           <button
             id="tab-todo"
@@ -44,7 +47,8 @@
             aria-controls="panel-todo"
             tabindex="-1"
           >
-            Задачи
+            <span class="tab-icon" aria-hidden="true"><i data-lucide="list-todo" aria-hidden="true"></i></span>
+            <span class="tab-label">Задачи</span>
           </button>
           <button
             id="tab-daily"
@@ -55,7 +59,8 @@
             aria-controls="panel-daily"
             tabindex="-1"
           >
-            Ежедневные задачи
+            <span class="tab-icon" aria-hidden="true"><i data-lucide="repeat" aria-hidden="true"></i></span>
+            <span class="tab-label">Ежедневные задачи</span>
           </button>
           <button
             id="tab-shopping"
@@ -66,7 +71,8 @@
             aria-controls="panel-shopping"
             tabindex="-1"
           >
-            Покупки
+            <span class="tab-icon" aria-hidden="true"><i data-lucide="shopping-cart" aria-hidden="true"></i></span>
+            <span class="tab-label">Покупки</span>
           </button>
         </div>
 
@@ -94,22 +100,7 @@
             aria-label="Войти"
             title="Войти"
           >
-            <svg
-              class="icon"
-              viewBox="0 0 24 24"
-              width="20"
-              height="20"
-              fill="none"
-              stroke="currentColor"
-              stroke-width="2"
-              stroke-linecap="round"
-              stroke-linejoin="round"
-              aria-hidden="true"
-              focusable="false"
-            >
-              <circle cx="12" cy="8" r="4" />
-              <path d="M4 20c0-3.3 3.6-6 8-6s8 2.7 8 6" />
-            </svg>
+            <i data-lucide="user" aria-hidden="true"></i>
             <span id="account-email" class="account-email">Войти</span>
           </button>
 
@@ -128,23 +119,7 @@
               aria-label="Сохранить конфигурацию в файл"
               title="Сохранить конфигурацию в файл"
             >
-              <svg
-                class="icon"
-                viewBox="0 0 24 24"
-                width="20"
-                height="20"
-                fill="none"
-                stroke="currentColor"
-                stroke-width="2"
-                stroke-linecap="round"
-                stroke-linejoin="round"
-                aria-hidden="true"
-                focusable="false"
-              >
-                <path d="M12 4v11" />
-                <path d="m7 10 5 5 5-5" />
-                <path d="M4 19h16" />
-              </svg>
+              <i data-lucide="download" aria-hidden="true"></i>
             </button>
             <button
               id="config-load"
@@ -153,23 +128,7 @@
               aria-label="Загрузить конфигурацию из файла"
               title="Загрузить конфигурацию из файла"
             >
-              <svg
-                class="icon"
-                viewBox="0 0 24 24"
-                width="20"
-                height="20"
-                fill="none"
-                stroke="currentColor"
-                stroke-width="2"
-                stroke-linecap="round"
-                stroke-linejoin="round"
-                aria-hidden="true"
-                focusable="false"
-              >
-                <path d="M12 15V4" />
-                <path d="m7 9 5-5 5 5" />
-                <path d="M4 19h16" />
-              </svg>
+              <i data-lucide="upload" aria-hidden="true"></i>
             </button>
           </div>
         </div>
@@ -179,6 +138,23 @@
 
       <section id="panel-schedule" role="tabpanel" aria-labelledby="tab-schedule">
         <ol id="events" class="events" aria-label="События распорядка"></ol>
+        <p id="events-empty" class="empty-state" hidden>На сегодня событий нет</p>
+        <section id="events-past" class="events-past" hidden>
+          <button
+            id="events-past-toggle"
+            class="events-past-toggle"
+            type="button"
+            aria-expanded="false"
+            aria-controls="events-past-list"
+          >
+            <span class="events-past-marker" aria-hidden="true"
+              ><i data-lucide="chevron-down" aria-hidden="true"></i
+            ></span>
+            <span class="events-past-title">Прошедшие сегодня</span>
+            <span class="events-past-count"></span>
+          </button>
+          <ol id="events-past-list" class="events events-history" aria-label="Прошедшие события" hidden></ol>
+        </section>
 
         <label class="visually-hidden" for="input">Расписание дня</label>
         <textarea
@@ -214,7 +190,9 @@
             type="button"
             aria-label="Добавить задачу"
             title="Добавить"
-          >😊</button>
+          >
+            <i data-lucide="plus" aria-hidden="true"></i>
+          </button>
         </div>
 
         <p id="todo-storage-warning" class="notice notice-warning" hidden>
@@ -222,6 +200,7 @@
         </p>
 
         <ul id="todo-list" class="todo-list" aria-label="Задачи"></ul>
+        <p id="todo-empty" class="empty-state" hidden>Задач нет</p>
 
         <div class="todo-footer">
           <button id="todo-clear" class="todo-clear" type="button" disabled>Очистить всё</button>
@@ -245,7 +224,9 @@
             type="button"
             aria-label="Добавить ежедневную задачу"
             title="Добавить"
-          >😊</button>
+          >
+            <i data-lucide="plus" aria-hidden="true"></i>
+          </button>
         </div>
         <p class="hint">Отметка «выполнено» у ежедневных задач сбрасывается каждый день в 00:00</p>
 
@@ -254,10 +235,7 @@
         </p>
 
         <ul id="daily-list" class="todo-list" aria-label="Ежедневные задачи"></ul>
-
-        <div class="todo-footer">
-          <button id="daily-clear" class="todo-clear" type="button" disabled>Очистить всё</button>
-        </div>
+        <p id="daily-empty" class="empty-state" hidden>Ежедневных задач нет</p>
       </section>
 
       <section id="panel-shopping" role="tabpanel" aria-labelledby="tab-shopping" hidden>
@@ -271,12 +249,31 @@
           >
             Скопировать некупленное
           </button>
-          <button id="shopping-select-all" class="shopping-tool" type="button" disabled>Выделить все</button>
+          <button
+            id="shopping-select-all"
+            class="shopping-tool shopping-tool-icon"
+            type="button"
+            aria-label="Выделить все"
+            title="Выделить все"
+            disabled
+          >
+            <i data-lucide="square" aria-hidden="true"></i>
+          </button>
+          <button
+            id="shopping-clear-checked"
+            class="shopping-tool"
+            type="button"
+            title="Убрать из списка продукты с отметкой «куплено»"
+            disabled
+          >
+            Очистить купленное
+          </button>
         </div>
 
         <p id="shopping-copy-notice" class="notice shopping-copy-notice" role="status" hidden></p>
 
         <ul id="shopping-list" class="purchases" aria-label="Покупки"></ul>
+        <p id="shopping-empty" class="empty-state" hidden>Список пуст</p>
 
         <label class="visually-hidden" for="shopping-input">Список покупок</label>
         <textarea
@@ -327,23 +324,7 @@
                 aria-controls="auth-password"
                 title="Показать пароль"
               >
-                <svg
-                  class="icon"
-                  viewBox="0 0 24 24"
-                  width="20"
-                  height="20"
-                  fill="none"
-                  stroke="currentColor"
-                  stroke-width="2"
-                  stroke-linecap="round"
-                  stroke-linejoin="round"
-                  aria-hidden="true"
-                  focusable="false"
-                >
-                  <path d="M2 12s3-7 10-7 10 7 10 7-3 7-10 7-10-7-10-7Z" />
-                  <circle cx="12" cy="12" r="3" />
-                  <path class="auth-password-slash" d="M4 4l16 16" />
-                </svg>
+                <i data-lucide="eye" aria-hidden="true"></i>
               </button>
             </div>
             <p id="auth-password-hint" class="auth-hint"></p>
@@ -375,7 +356,9 @@
           <span class="auth-hint">Сервер может отвечать медленно. Окно можно закрыть — запрос продолжится.</span>
         </div>
 
-        <button id="auth-close" class="auth-close" type="button" aria-label="Закрыть">×</button>
+        <button id="auth-close" class="auth-close" type="button" aria-label="Закрыть">
+          <i data-lucide="x" aria-hidden="true"></i>
+        </button>
       </div>
     </dialog>
 
@@ -386,9 +369,13 @@
 
         <ul id="tabs-settings" class="tabs-settings"></ul>
 
-        <button id="tabs-close" class="auth-close" type="button" aria-label="Закрыть">×</button>
+        <button id="tabs-close" class="auth-close" type="button" aria-label="Закрыть">
+          <i data-lucide="x" aria-hidden="true"></i>
+        </button>
       </div>
     </dialog>
+
+    <div id="toasts" class="toasts" role="status" aria-live="polite"></div>
 
     <script type="module" src="/src/main.ts"></script>
   </body>

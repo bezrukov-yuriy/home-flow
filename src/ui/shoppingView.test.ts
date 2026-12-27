@@ -1,5 +1,5 @@
-import { afterEach, describe, expect, it } from 'vitest';
-import type { ShoppingViewElements } from './shoppingView';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { ShoppingView, ShoppingViewElements } from './shoppingView';
 import { createShoppingView } from './shoppingView';
 import { parseShopping, setAllShoppingChecks, sortShopping, updateShoppingItem } from '../domain/shopping';
 import type { ShoppingEntry } from '../domain/shopping';
@@ -7,6 +7,19 @@ import type { ShoppingEntry } from '../domain/shopping';
 /** Продукты из текста — с номерами строк, как их возвращает parseShopping. */
 function entriesOf(text: string): readonly ShoppingEntry[] {
   return parseShopping(text).entries;
+}
+
+/**
+ * Кнопка «Выделить все» — иконка без текста: доступное имя и подсказка называют действие,
+ * иконка-флажок показывает состояние (пустой квадрат / квадрат с галочкой).
+ */
+function expectSelectAll(button: HTMLButtonElement, label: 'Выделить все' | 'Снять выделение'): void {
+  expect({
+    label: button.getAttribute('aria-label'),
+    title: button.getAttribute('title'),
+    icon: button.querySelector('svg')?.getAttribute('data-icon'),
+    text: button.textContent,
+  }).toEqual({ label, title: label, icon: label === 'Выделить все' ? 'square' : 'square-check', text: '' });
 }
 
 function makeElements(): ShoppingViewElements {
@@ -94,11 +107,14 @@ describe('createShoppingView', () => {
     expect(first?.count?.getAttribute('min')).toBe('0');
     expect(first?.count?.getAttribute('aria-label')).toBe('Количество: огурцы');
     expect((first?.count as HTMLInputElement | null)?.value).toBe('1');
+    expect(first?.unit?.tagName).toBe('INPUT');
+    expect(first?.unit?.getAttribute('type')).toBe('text');
     expect(first?.unit?.className).toBe('purchase-unit');
-    expect(first?.unit?.textContent).toBe('кг');
+    expect((first?.unit as HTMLInputElement | null)?.value).toBe('кг');
+    expect(first?.unit?.getAttribute('aria-label')).toBe('Единицы: огурцы');
     expect(first?.unit?.hidden).toBe(false);
-    // Строка: метка (флажок, название), поле количества, единицы.
-    expect(first?.li.childNodes.length).toBe(3);
+    // Строка: метка (флажок, название), поле количества, поле единиц, кнопка «Удалить».
+    expect(first?.li.childNodes.length).toBe(4);
     expect(first?.li.childNodes[0]).toBe(first?.toggle);
     expect(first?.toggle?.childNodes.length).toBe(2);
     expect(first?.toggle?.childNodes[0]).toBe(first?.checkbox);
@@ -106,9 +122,15 @@ describe('createShoppingView', () => {
     expect((first?.toggle as HTMLLabelElement | null)?.control).toBe(first?.checkbox);
     expect(first?.li.childNodes[1]).toBe(first?.count);
     expect(first?.li.childNodes[2]).toBe(first?.unit);
+    const remove = first?.li.children[3];
+    expect(remove?.tagName).toBe('BUTTON');
+    expect(remove?.className).toBe('purchase-delete');
+    expect(remove?.getAttribute('type')).toBe('button');
+    expect(remove?.getAttribute('aria-label')).toBe('Удалить: огурцы');
+    expect(remove?.querySelector('svg')?.getAttribute('data-icon')).toBe('trash');
   });
 
-  it('a product without units has no visible unit element; a fractional count is written as typed', () => {
+  it('a product without units shows an empty unit field with the placeholder; a fractional count is written as typed', () => {
     const elements = makeElements();
     const view = createShoppingView(elements);
 
@@ -117,9 +139,11 @@ describe('createShoppingView', () => {
     // «Яйца» — животного происхождения и идут раньше «Прочего»: сахар — вторая строка.
     const eggs = row(elements.list, 0);
     const sugar = row(elements.list, 1);
-    expect(eggs?.unit?.textContent).toBe('');
-    expect(eggs?.unit?.hidden).toBe(true);
+    expect((eggs?.unit as HTMLInputElement | null)?.value).toBe('');
+    expect(eggs?.unit?.getAttribute('placeholder')).toBe('ед.');
+    expect(eggs?.unit?.hidden).toBe(false);
     expect((sugar?.count as HTMLInputElement | null)?.value).toBe('0.5');
+    expect((sugar?.unit as HTMLInputElement | null)?.value).toBe('кг');
     expect(sugar?.name?.textContent).toBe('сахар');
   });
 
@@ -342,7 +366,9 @@ describe('createShoppingView: группы по категориям', () => {
     expect(nodes.toggle?.getAttribute('type')).toBe('button');
     expect(nodes.toggle?.className).toBe('purchase-section-toggle');
     expect(nodes.toggle?.getAttribute('aria-expanded')).toBe('true');
-    expect(nodes.marker?.textContent).toBe('▾');
+    // Значок — SVG-стрелка (вниз у развёрнутой группы: поворот задаёт CSS по aria-expanded).
+    expect(nodes.marker?.textContent).toBe('');
+    expect(nodes.marker?.firstElementChild?.namespaceURI).toBe('http://www.w3.org/2000/svg');
     expect(nodes.marker?.getAttribute('aria-hidden')).toBe('true');
     expect(nodes.title?.textContent).toBe('Овощи');
     expect(nodes.count?.textContent).toBe('1');
@@ -475,7 +501,6 @@ describe('createShoppingView: группы по категориям', () => {
 
     expect(nodes.list.hidden).toBe(true);
     expect(toggle.getAttribute('aria-expanded')).toBe('false');
-    expect(nodes.marker?.textContent).toBe('▸');
     // Строки остаются в разметке — только скрыты; другие группы не затронуты.
     expect(rowsOf(elements.list).length).toBe(3);
     expect(sectionNodes(breadSection ?? document.createElement('li')).list?.hidden).toBe(false);
@@ -485,7 +510,8 @@ describe('createShoppingView: группы по категориям', () => {
 
     expect(nodes.list.hidden).toBe(false);
     expect(toggle.getAttribute('aria-expanded')).toBe('true');
-    expect(nodes.marker?.textContent).toBe('▾');
+    // Значок-стрелка переживает сворачивание: тот же элемент, что был при отрисовке.
+    expect(nodes.marker?.firstElementChild?.getAttribute('class')).toBe('icon');
   });
 
   it('the repeated click of a double-click on the heading does not toggle the section twice', () => {
@@ -563,12 +589,12 @@ describe('createShoppingView: группы по категориям', () => {
 
     view.render([], []);
     expect(elements.selectAllButton.disabled).toBe(true);
-    expect(elements.selectAllButton.textContent).toBe('Выделить все');
+    expectSelectAll(elements.selectAllButton, 'Выделить все');
 
     const entries = entriesOf('огурцы - 1 кг\nхлеб - 1 шт');
     view.render(entries, []);
     expect(elements.selectAllButton.disabled).toBe(false);
-    expect(elements.selectAllButton.textContent).toBe('Выделить все');
+    expectSelectAll(elements.selectAllButton, 'Выделить все');
 
     const cucumbers = entries[0];
     if (cucumbers === undefined) {
@@ -576,12 +602,29 @@ describe('createShoppingView: группы по категориям', () => {
     }
     const oneMarked = updateShoppingItem(entries, cucumbers, { check: true });
     view.render(sortShopping(oneMarked?.items ?? []), []);
-    expect(elements.selectAllButton.textContent).toBe('Выделить все');
+    expectSelectAll(elements.selectAllButton, 'Выделить все');
 
     const allMarked = updateShoppingItem(oneMarked?.items ?? [], entries[1] ?? cucumbers, { check: true });
     view.render(sortShopping(allMarked?.items ?? []), []);
     expect(elements.selectAllButton.disabled).toBe(false);
-    expect(elements.selectAllButton.textContent).toBe('Снять выделение');
+    expectSelectAll(elements.selectAllButton, 'Снять выделение');
+  });
+
+  it('the «Выделить все» icon is rebuilt only when the state changes: a re-render keeps the same icon', () => {
+    const elements = makeElements();
+    const view = createShoppingView(elements);
+    const entries = entriesOf('огурцы - 1 кг\nхлеб - 1 шт');
+
+    view.render(entries, []);
+    const icon = elements.selectAllButton.querySelector('svg');
+    expect(icon?.getAttribute('data-icon')).toBe('square');
+
+    view.render(sortShopping(setAllShoppingChecks(entries, false)), []);
+    expect(elements.selectAllButton.querySelector('svg')).toBe(icon);
+
+    view.render(sortShopping(setAllShoppingChecks(entries, true)), []);
+    expect(elements.selectAllButton.querySelector('svg')).not.toBe(icon);
+    expectSelectAll(elements.selectAllButton, 'Снять выделение');
   });
 
   it('the «Скопировать некупленное» button: disabled for an empty list, enabled while there are unchecked products, disabled when all are checked', () => {
@@ -657,3 +700,241 @@ describe('createShoppingView: группы по категориям', () => {
     expect(elements.copyNotice.textContent).toBe('');
   });
 });
+
+describe('createShoppingView: empty state', () => {
+  afterEach(() => {
+    document.body.innerHTML = '';
+  });
+
+  it('shows the empty-state message for an empty list and hides it with a product', () => {
+    const elements = makeElements();
+    const emptyState = document.createElement('p');
+    emptyState.className = 'empty-state';
+    emptyState.hidden = true;
+    elements.list.after(emptyState);
+    const view = createShoppingView({ ...elements, emptyState });
+
+    view.render([], []);
+    expect(emptyState.hidden).toBe(false);
+    expect(elements.list.children.length).toBe(0);
+    expect(elements.list.nextElementSibling).toBe(emptyState);
+
+    view.render(entriesOf('огурцы - 1 кг'), []);
+    expect(emptyState.hidden).toBe(true);
+
+    view.render([], []);
+    expect(emptyState.hidden).toBe(false);
+  });
+
+  it('works without the empty-state element: the list is simply empty', () => {
+    const view = createShoppingView(makeElements());
+
+    expect(() => view.render([], [])).not.toThrow();
+    expect(document.querySelector('.empty-state')).toBeNull();
+  });
+});
+
+describe('createShoppingView: delete button, unit field and renaming', () => {
+  let elements: ShoppingViewElements;
+  let view: ShoppingView;
+  // Продукты одного текста: идентификаторы (номера строк) у них разные.
+  const entries = entriesOf('огурцы - 1 кг\nхлеб - 1 батон');
+  const cucumbers = entries[0]!;
+  const bread = entries[1]!;
+
+  function deleteButton(index: number): HTMLButtonElement | null {
+    return rowsOf(elements.list)[index]?.querySelector('.purchase-delete') ?? null;
+  }
+
+  function renameInput(index: number): HTMLInputElement | null {
+    return rowsOf(elements.list)[index]?.querySelector('.purchase-rename') ?? null;
+  }
+
+  function key(target: Element, key: string): void {
+    target.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }));
+  }
+
+  beforeEach(() => {
+    elements = makeElements();
+    view = createShoppingView(elements);
+    view.render(sortShopping([cucumbers, bread]), []);
+  });
+
+  afterEach(() => {
+    document.body.innerHTML = '';
+  });
+
+  it('isDeleteAction is true only for the delete button of a row — and the icon inside it', () => {
+    const button = deleteButton(0);
+    if (button === null) {
+      throw new Error('кнопка «Удалить» не отрисована');
+    }
+
+    expect(view.isDeleteAction(button)).toBe(true);
+    expect(view.isDeleteAction(button.firstElementChild)).toBe(true);
+    expect(view.isDeleteAction(row(elements.list, 0)?.checkbox ?? null)).toBe(false);
+    expect(view.isDeleteAction(elements.list)).toBe(false);
+    expect(view.isDeleteAction(null)).toBe(false);
+  });
+
+  it('isName is true only for the name of a product', () => {
+    expect(view.isName(row(elements.list, 0)?.name ?? null)).toBe(true);
+    expect(view.isName(row(elements.list, 0)?.checkbox ?? null)).toBe(false);
+    expect(view.isName(elements.list.querySelector('.purchase-section-title'))).toBe(false);
+  });
+
+  it('beginRename puts the name into a focused field and marks the view as renaming', () => {
+    expect(view.isRenaming()).toBe(false);
+
+    view.beginRename(cucumbers);
+
+    expect(view.isRenaming()).toBe(true);
+    const input = renameInput(0);
+    expect(input?.tagName).toBe('INPUT');
+    expect(input?.className).toBe('purchase-rename');
+    expect(input?.value).toBe('огурцы');
+    expect(input?.getAttribute('aria-label')).toBe('Название продукта');
+    expect(row(elements.list, 0)?.name).toBeNull();
+    expect(document.activeElement).toBe(input);
+  });
+
+  it('Enter reports the trimmed name, ends the edit and moves focus to the checkbox of the same product', () => {
+    const listener = vi.fn<(item: ShoppingEntry, name: string) => void>();
+    view.onRename(listener);
+    view.beginRename(bread);
+    const input = renameInput(1);
+    if (input === null) {
+      throw new Error('поле правки не открылось');
+    }
+    input.value = '  булочка  ';
+
+    key(input, 'Enter');
+
+    expect(listener).toHaveBeenCalledTimes(1);
+    expect(listener).toHaveBeenCalledWith(bread, 'булочка');
+    expect(view.isRenaming()).toBe(false);
+    expect(renameInput(1)).toBeNull();
+    expect(row(elements.list, 1)?.name?.textContent).toBe('хлеб');
+    expect(document.activeElement).toBe(row(elements.list, 1)?.checkbox);
+  });
+
+  it('Escape cancels: nothing is reported, the former name returns', () => {
+    const listener = vi.fn<(item: ShoppingEntry, name: string) => void>();
+    view.onRename(listener);
+    view.beginRename(cucumbers);
+    const input = renameInput(0);
+    if (input === null) {
+      throw new Error('поле правки не открылось');
+    }
+    input.value = 'Не сохранится';
+
+    key(input, 'Escape');
+
+    expect(listener).not.toHaveBeenCalled();
+    expect(view.isRenaming()).toBe(false);
+    expect(row(elements.list, 0)?.name?.textContent).toBe('огурцы');
+    expect(document.activeElement).toBe(row(elements.list, 0)?.checkbox);
+  });
+
+  it('leaving the field saves the name but does not pull the focus back', () => {
+    const listener = vi.fn<(item: ShoppingEntry, name: string) => void>();
+    view.onRename(listener);
+    view.beginRename(cucumbers);
+    const input = renameInput(0);
+    if (input === null) {
+      throw new Error('поле правки не открылось');
+    }
+    input.value = 'Огурцы свежие';
+    const elsewhere = document.createElement('button');
+    document.body.append(elsewhere);
+    elsewhere.focus();
+    input.dispatchEvent(new Event('blur'));
+
+    expect(listener).toHaveBeenCalledWith(cucumbers, 'Огурцы свежие');
+    expect(view.isRenaming()).toBe(false);
+    expect(document.activeElement).toBe(elsewhere);
+  });
+
+  it('an empty or unchanged name is not reported', () => {
+    const listener = vi.fn<(item: ShoppingEntry, name: string) => void>();
+    view.onRename(listener);
+
+    view.beginRename(cucumbers);
+    const first = renameInput(0);
+    if (first === null) {
+      throw new Error('поле правки не открылось');
+    }
+    first.value = '   ';
+    key(first, 'Enter');
+    expect(listener).not.toHaveBeenCalled();
+    expect(view.isRenaming()).toBe(false);
+
+    view.beginRename(cucumbers);
+    const second = renameInput(0);
+    if (second === null) {
+      throw new Error('поле правки не открылось');
+    }
+    second.value = 'огурцы';
+    key(second, 'Enter');
+    expect(listener).not.toHaveBeenCalled();
+  });
+
+  it('a re-render that drops the renaming product closes the edit', () => {
+    const listener = vi.fn<(item: ShoppingEntry, name: string) => void>();
+    view.onRename(listener);
+    view.beginRename(cucumbers);
+
+    view.render([bread], []);
+
+    expect(view.isRenaming()).toBe(false);
+    expect(listener).not.toHaveBeenCalled();
+    expect(elements.list.querySelector('.purchase-rename')).toBeNull();
+  });
+
+  it('beginRename of a product that is not rendered does nothing', () => {
+    view.beginRename({ ...bread, id: 'line-9', line: 9 });
+
+    expect(view.isRenaming()).toBe(false);
+  });
+});
+
+describe('createShoppingView: «Очистить купленное» button', () => {
+  afterEach(() => {
+    document.body.innerHTML = '';
+  });
+
+  function elementsWithButton(): ShoppingViewElements & { clearCheckedButton: HTMLButtonElement } {
+    const elements = makeElements();
+    const clearCheckedButton = document.createElement('button');
+    clearCheckedButton.type = 'button';
+    clearCheckedButton.disabled = true;
+    return { ...elements, clearCheckedButton };
+  }
+
+  it('is disabled until a product is checked, and again when nothing is checked', () => {
+    const elements = elementsWithButton();
+    const view = createShoppingView(elements);
+    const entries = entriesOf('огурцы - 1 кг\nхлеб - 1 батон');
+    const checked = updateShoppingItem(entries, entries[0]!, { check: true });
+
+    view.render(entries, []);
+    expect(elements.clearCheckedButton.disabled).toBe(true);
+
+    view.render(sortShopping(checked?.items ?? []), []);
+    expect(elements.clearCheckedButton.disabled).toBe(false);
+
+    view.render([], []);
+    expect(elements.clearCheckedButton.disabled).toBe(true);
+  });
+
+  it('works without the button — as in the former markup', () => {
+    const view = createShoppingView(makeElements());
+
+    expect(() => view.render(sortShopping([{ ...cucumber(), check: true }]), [])).not.toThrow();
+  });
+});
+
+/** Один отмеченный продукт — для проверок без кнопки. */
+function cucumber(): ShoppingEntry {
+  return entriesOf('огурцы - 1 кг')[0]!;
+}

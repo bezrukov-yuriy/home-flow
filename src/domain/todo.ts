@@ -116,6 +116,26 @@ export function toggleTodo(
   return { items: sortTodos(next), item };
 }
 
+/**
+ * Удаляет задачу из списка. Порядок остальных задач не меняется.
+ * Возвращает тот же массив, если задачи в нём нет.
+ */
+export function removeTodo(items: readonly TodoItem[], target: TodoItem): readonly TodoItem[] {
+  return items.includes(target) ? items.filter((item) => item !== target) : items;
+}
+
+/**
+ * Переименовывает задачу: название обрезается по краям, порядок списка не меняется.
+ * Пустое название игнорируется — возвращается тот же массив (и если задачи в нём нет).
+ */
+export function renameTodo(items: readonly TodoItem[], target: TodoItem, title: string): readonly TodoItem[] {
+  const trimmed = title.trim();
+  if (trimmed === '' || !items.includes(target)) {
+    return items;
+  }
+  return items.map((item) => (item === target ? { ...item, title: trimmed } : item));
+}
+
 /** Удаляет выполненные задачи, которые выполнены более чем TODO_KEEP_DAYS назад. */
 export function pruneTodos(items: readonly TodoItem[], now: Date): readonly TodoItem[] {
   return items.filter((item) => !isExpired(item, now));

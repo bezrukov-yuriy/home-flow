@@ -1,0 +1,54 @@
+import { readFileSync } from 'node:fs';
+import { describe, expect, it } from 'vitest';
+
+/** Разметка настоящей страницы — без скрипта. */
+const HTML: string = readFileSync('plan.html', 'utf8');
+
+describe('page markup: accessibility and regions', () => {
+  it('starts with a skip link to the content, and the content can take focus', () => {
+    const body = /<body>([\s\S]*?)<main/.exec(HTML)?.[1] ?? '';
+    const skipLink = /<a class="skip-link" href="#main">[^<]+<\/a>/.exec(body)?.[0];
+
+    expect(skipLink).toBeDefined();
+    // Ссылка — первый элемент body: в обходе Tab она идёт раньше вкладок и кнопок.
+    expect(body.trim().startsWith(skipLink ?? '<none>')).toBe(true);
+    expect(HTML).toMatch(/<main id="main" tabindex="-1">/);
+  });
+
+  it('has the toast region outside the content with a live status role', () => {
+    const region = /<div id="toasts" class="toasts" role="status" aria-live="polite"><\/div>/.exec(HTML)?.[0];
+
+    expect(region).toBeDefined();
+    // Область — вне <main>: сообщения не дублируют содержимое вкладок.
+    const main = /<main[\s\S]*<\/main>/.exec(HTML)?.[0] ?? '';
+    expect(main.includes('id="toasts"')).toBe(false);
+    expect(HTML.indexOf(region ?? '')).toBeGreaterThan(HTML.indexOf(main));
+  });
+
+  it('names the icon buttons for screen readers: icon-only buttons carry aria-label', () => {
+    const buttons = [...HTML.matchAll(/<button\b([^>]*)>/g)].map((match) => match[1] ?? '');
+    const iconOnly = buttons.filter((attributes) => attributes.includes('aria-label'));
+    const known = ['account-button', 'account-status-toggle', 'config-save', 'config-load', 'todo-add', 'daily-add', 'shopping-select-all', 'auth-password-toggle', 'auth-close', 'tabs-close'];
+    for (const id of known) {
+      const button = buttons.find((attributes) => attributes.includes(`id="${id}"`));
+      expect(button, id).toBeDefined();
+      expect(button, id).toMatch(/aria-label="[^"]+"/);
+      expect(iconOnly).toContain(button);
+    }
+  });
+
+  it('every placeholder icon is hidden from screen readers', () => {
+    for (const match of HTML.matchAll(/<i data-lucide="[^"]+"( aria-hidden="true")?><\/i>/g)) {
+      expect(match[1], match[0]).toBe(' aria-hidden="true"');
+    }
+  });
+
+  it('offers "clear all" to the task list only: the daily task list has no such button', () => {
+    const tasks = /<section id="panel-todo"[\s\S]*?<\/section>/.exec(HTML)?.[0] ?? '';
+    const daily = /<section id="panel-daily"[\s\S]*?<\/section>/.exec(HTML)?.[0] ?? '';
+
+    expect(tasks).toContain('id="todo-clear"');
+    expect(daily).not.toContain('Очистить всё');
+    expect(HTML).not.toContain('daily-clear');
+  });
+});

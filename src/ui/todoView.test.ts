@@ -1,4 +1,5 @@
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { TodoView } from './todoView';
 import type { TodoViewElements } from './todoView';
 import { createTodoView } from './todoView';
 import { toggleTodo } from '../domain/todo';
@@ -15,7 +16,8 @@ function makeItem(title: string, minutesOld = 0): TodoItem {
   };
 }
 
-function makeElements(): TodoViewElements {
+/** Элементы представления с кнопкой «Очистить всё» — она есть у обычных задач. */
+function makeElements(): TodoViewElements & { clearButton: HTMLButtonElement } {
   const list = document.createElement('ul');
   list.id = 'todo-list';
   const storageWarning = document.createElement('p');
@@ -54,7 +56,13 @@ describe('createTodoView', () => {
     expect(first?.button?.tagName).toBe('BUTTON');
     expect(first?.button?.getAttribute('type')).toBe('button');
     expect(first?.button?.className).toBe('todo-check');
-    expect(first?.button?.textContent).toBe('✓');
+    // Значок — SVG-галочка, скрытая от программ чтения с экрана; текста у кнопки нет.
+    expect(first?.button?.textContent).toBe('');
+    const icon = first?.button?.firstElementChild;
+    expect(icon?.namespaceURI).toBe('http://www.w3.org/2000/svg');
+    expect(icon?.getAttribute('class')).toBe('icon');
+    expect(icon?.getAttribute('aria-hidden')).toBe('true');
+    expect(icon?.children.length).toBe(1);
     expect(first?.button?.getAttribute('aria-pressed')).toBe('false');
     expect(first?.button?.getAttribute('aria-label')).toBe('Выполнена');
     expect(first?.title?.className).toBe('todo-title');
@@ -129,6 +137,19 @@ describe('createTodoView', () => {
     expect(elements.clearButton.disabled).toBe(false);
   });
 
+  it('renders without a clear button: the daily task list has none', () => {
+    const list = document.createElement('ul');
+    const storageWarning = document.createElement('p');
+    document.body.append(list, storageWarning);
+    const view = createTodoView({ list, storageWarning });
+
+    view.render([makeItem('Зарядка')]);
+    expect(row(list, 0)?.title?.textContent).toBe('Зарядка');
+
+    view.render([]);
+    expect(list.children.length).toBe(0);
+  });
+
   it('a title containing <b>жирный</b> is shown as literal text', () => {
     const elements = makeElements();
     const view = createTodoView(elements);
@@ -197,5 +218,282 @@ describe('createTodoView', () => {
     expect(elements.storageWarning.hidden).toBe(false);
     view.setStorageWarning(false);
     expect(elements.storageWarning.hidden).toBe(true);
+  });
+});
+
+describe('createTodoView: empty state', () => {
+  afterEach(() => {
+    document.body.innerHTML = '';
+  });
+
+  it('shows the empty-state message while there are no tasks and hides it with the first one', () => {
+    const elements = makeElements();
+    const emptyState = document.createElement('p');
+    emptyState.className = 'empty-state';
+    emptyState.hidden = true;
+    elements.list.after(emptyState);
+    const view = createTodoView({ ...elements, emptyState });
+
+    view.render([]);
+    expect(emptyState.hidden).toBe(false);
+    // Сообщение — сосед списка: список остаётся пустым, его дети — только задачи.
+    expect(elements.list.children.length).toBe(0);
+    expect(elements.list.nextElementSibling).toBe(emptyState);
+
+    view.render([makeItem('Первая')]);
+    expect(emptyState.hidden).toBe(true);
+
+    view.render([]);
+    expect(emptyState.hidden).toBe(false);
+  });
+
+  it('works without the empty-state element: the list is simply empty', () => {
+    const view = createTodoView(makeElements());
+
+    expect(() => view.render([])).not.toThrow();
+    expect(document.querySelector('.empty-state')).toBeNull();
+  });
+});
+
+describe('createTodoView: row actions and editing', () => {
+  let elements: TodoViewElements;
+  let view: TodoView;
+  const first = makeItem('Первая');
+  const second = makeItem('Вторая', 1);
+
+  /** Кнопки действий строки по номеру. */
+  function actions(index: number): { edit: HTMLButtonElement | null; remove: HTMLButtonElement | null } {
+    const row = elements.list.children[index];
+    return {
+      edit: row?.querySelector('.todo-edit-button') ?? null,
+      remove: row?.querySelector('.todo-delete-button') ?? null,
+    };
+  }
+
+  function editInput(index: number): HTMLInputElement | null {
+    return elements.list.children[index]?.querySelector('.todo-edit') ?? null;
+  }
+
+  function press(input: HTMLElement, key: string): void {
+    input.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }));
+  }
+
+  beforeEach(() => {
+    elements = makeElements();
+    view = createTodoView(elements);
+    view.render([first, second]);
+  });
+
+  afterEach(() => {
+    document.body.innerHTML = '';
+  });
+
+  it('each row ends with two action buttons — edit and delete — named for screen readers', () => {
+    expect(elements.list.children[0]?.children.length).toBe(3);
+    const container = elements.list.children[0]?.children[2];
+    expect(container?.className).toBe('todo-actions');
+
+    const { edit, remove } = actions(0);
+    expect(edit?.tagName).toBe('BUTTON');
+    expect(edit?.type).toBe('button');
+    expect(edit?.className).toBe('todo-action todo-edit-button');
+    expect(edit?.getAttribute('aria-label')).toBe('Изменить');
+    expect(edit?.querySelector('svg')?.getAttribute('data-icon')).toBe('pencil');
+    expect(remove?.className).toBe('todo-action todo-delete-button');
+    expect(remove?.getAttribute('aria-label')).toBe('Удалить');
+    expect(remove?.querySelector('svg')?.getAttribute('data-icon')).toBe('trash');
+    expect(edit?.textContent).toBe('');
+    expect(remove?.textContent).toBe('');
+    expect(actions(1).edit).not.toBe(edit);
+  });
+
+  it('actionFor names the action button under the target — including the icon inside it — and nothing else', () => {
+    const { edit, remove } = actions(0);
+    if (edit === null || remove === null) {
+      throw new Error('action buttons not rendered');
+    }
+
+    expect(view.actionFor(edit)).toBe('edit');
+    expect(view.actionFor(edit.firstElementChild)).toBe('edit');
+    expect(view.actionFor(remove)).toBe('delete');
+    expect(view.actionFor(row(elements.list, 0)?.button ?? null)).toBeNull();
+    expect(view.actionFor(row(elements.list, 0)?.title ?? null)).toBeNull();
+    expect(view.actionFor(elements.list)).toBeNull();
+    expect(view.actionFor(document.body)).toBeNull();
+    expect(view.actionFor(null)).toBeNull();
+  });
+
+  it('isTitle is true only for the title of a row', () => {
+    expect(view.isTitle(row(elements.list, 0)?.title ?? null)).toBe(true);
+    expect(view.isTitle(row(elements.list, 0)?.button ?? null)).toBe(false);
+    expect(view.isTitle(actions(0).edit)).toBe(false);
+    expect(view.isTitle(null)).toBe(false);
+  });
+
+  it('is not editing until beginEdit; beginEdit puts the title into a focused field', () => {
+    expect(view.isEditing()).toBe(false);
+
+    view.beginEdit(first);
+
+    expect(view.isEditing()).toBe(true);
+    const input = editInput(0);
+    expect(input?.tagName).toBe('INPUT');
+    expect(input?.className).toBe('todo-edit');
+    expect(input?.value).toBe('Первая');
+    expect(input?.getAttribute('aria-label')).toBe('Название задачи');
+    expect(elements.list.children[0]?.querySelector('.todo-title')).toBeNull();
+    expect(elements.list.children[0]?.children[1]).toBe(input);
+    expect(document.activeElement).toBe(input);
+  });
+
+  it('Enter reports the trimmed title, ends the edit and moves focus to the check button', () => {
+    const listener = vi.fn<(item: TodoItem, title: string) => void>();
+    view.onEdit(listener);
+    view.beginEdit(first);
+    const input = editInput(0);
+    if (input === null) {
+      throw new Error('edit field not opened');
+    }
+    input.value = '  Новое название  ';
+
+    press(input, 'Enter');
+
+    expect(listener).toHaveBeenCalledTimes(1);
+    expect(listener).toHaveBeenCalledWith(first, 'Новое название');
+    expect(view.isEditing()).toBe(false);
+    expect(editInput(0)).toBeNull();
+    expect(elements.list.children[0]?.children[1]?.className).toBe('todo-title');
+    expect(document.activeElement).toBe(row(elements.list, 0)?.button);
+  });
+
+  it('Escape cancels: nothing is reported, the former title returns, focus is on the check button', () => {
+    const listener = vi.fn<(item: TodoItem, title: string) => void>();
+    view.onEdit(listener);
+    view.beginEdit(first);
+    const input = editInput(0);
+    if (input === null) {
+      throw new Error('edit field not opened');
+    }
+    input.value = 'Не сохранится';
+
+    press(input, 'Escape');
+
+    expect(listener).not.toHaveBeenCalled();
+    expect(view.isEditing()).toBe(false);
+    expect(row(elements.list, 0)?.title?.textContent).toBe('Первая');
+    expect(document.activeElement).toBe(row(elements.list, 0)?.button);
+  });
+
+  it('leaving the field saves the title but does not pull the focus back', () => {
+    const listener = vi.fn<(item: TodoItem, title: string) => void>();
+    view.onEdit(listener);
+    view.beginEdit(first);
+    const input = editInput(0);
+    if (input === null) {
+      throw new Error('edit field not opened');
+    }
+    input.value = 'Сохранённое';
+    const elsewhere = document.createElement('button');
+    document.body.append(elsewhere);
+    elsewhere.focus();
+    input.dispatchEvent(new Event('blur'));
+
+    expect(listener).toHaveBeenCalledWith(first, 'Сохранённое');
+    expect(view.isEditing()).toBe(false);
+    expect(document.activeElement).toBe(elsewhere);
+  });
+
+  it('an empty or unchanged title is not reported', () => {
+    const listener = vi.fn<(item: TodoItem, title: string) => void>();
+    view.onEdit(listener);
+
+    view.beginEdit(first);
+    const firstInput = editInput(0);
+    if (firstInput === null) {
+      throw new Error('edit field not opened');
+    }
+    firstInput.value = '   ';
+    press(firstInput, 'Enter');
+    expect(listener).not.toHaveBeenCalled();
+    expect(view.isEditing()).toBe(false);
+
+    view.beginEdit(second);
+    const secondInput = editInput(1);
+    if (secondInput === null) {
+      throw new Error('edit field not opened');
+    }
+    secondInput.value = 'Вторая';
+    press(secondInput, 'Enter');
+    expect(listener).not.toHaveBeenCalled();
+  });
+
+  it('endEdit closes the edit without saving', () => {
+    const listener = vi.fn<(item: TodoItem, title: string) => void>();
+    view.onEdit(listener);
+    view.beginEdit(second);
+    view.endEdit();
+    view.endEdit();
+
+    expect(view.isEditing()).toBe(false);
+    expect(listener).not.toHaveBeenCalled();
+    expect(row(elements.list, 1)?.title?.textContent).toBe('Вторая');
+  });
+
+  it('a re-render during the edit keeps the field and the typed text', () => {
+    view.beginEdit(first);
+    const input = editInput(0);
+    if (input === null) {
+      throw new Error('edit field not opened');
+    }
+    input.value = 'Недописанное';
+
+    view.render([first, second]);
+    view.render([second, first]);
+    view.render([first, second]);
+
+    expect(view.isEditing()).toBe(true);
+    expect(editInput(0)).toBe(input);
+    expect(input.value).toBe('Недописанное');
+  });
+
+  it('a re-render that drops the editing task closes the edit', () => {
+    const listener = vi.fn<(item: TodoItem, title: string) => void>();
+    view.onEdit(listener);
+    view.beginEdit(first);
+    const input = editInput(0);
+    if (input === null) {
+      throw new Error('edit field not opened');
+    }
+    input.value = 'Не сохранится';
+
+    view.render([second]);
+
+    expect(view.isEditing()).toBe(false);
+    expect(listener).not.toHaveBeenCalled();
+    expect(elements.list.querySelector('.todo-edit')).toBeNull();
+  });
+
+  it('beginEdit on another task saves the first one', () => {
+    const listener = vi.fn<(item: TodoItem, title: string) => void>();
+    view.onEdit(listener);
+    view.beginEdit(first);
+    const input = editInput(0);
+    if (input === null) {
+      throw new Error('edit field not opened');
+    }
+    input.value = 'Первая (правка)';
+
+    view.beginEdit(second);
+
+    expect(listener).toHaveBeenCalledWith(first, 'Первая (правка)');
+    expect(editInput(0)).toBeNull();
+    expect(editInput(1)?.value).toBe('Вторая');
+    expect(view.isEditing()).toBe(true);
+  });
+
+  it('beginEdit of a task that is not rendered does nothing', () => {
+    view.beginEdit(makeItem('Нет в списке'));
+
+    expect(view.isEditing()).toBe(false);
   });
 });

@@ -54,3 +54,74 @@ export function buildTimeline(events: readonly ScheduleEvent[], now: Date): Time
   const nextEntry = resultEntries[0];
   return { entries: resultEntries, next: nextEntry ?? null };
 }
+
+/** Событие сегодняшнего дня, время которого уже прошло. */
+export interface PastEvent {
+  readonly event: ScheduleEvent;
+  /** Момент наступления сегодня. */
+  readonly at: Date;
+}
+
+/** Расписание сегодняшнего дня, разделённое на будущее и прошлое. */
+export interface SplitTimeline {
+  /** События от текущего момента до конца суток — как buildTimeline. */
+  readonly upcoming: Timeline;
+  /** Сегодняшние события, время которых уже прошло, — от недавних к давним: только что закончившееся — первым. */
+  readonly past: readonly PastEvent[];
+}
+
+/**
+ * Делит события сегодняшнего дня на будущие (до конца суток) и прошедшие: прошедшие
+ * больше не выпадают из расписания молча — они уходят в свёрнутый блок «Прошедшие сегодня».
+ * События на завтра не переносятся.
+ */
+export function splitTimeline(events: readonly ScheduleEvent[], now: Date): SplitTimeline {
+  const upcoming: ScheduleEvent[] = [];
+  const past: PastEvent[] = [];
+
+  for (const event of events) {
+    const at = new Date(now.getFullYear(), now.getMonth(), now.getDate(), event.time.hour, event.time.minute, 0, 0);
+    if (at.getTime() < now.getTime()) {
+      past.push({ event, at });
+    }
+    else {
+      upcoming.push(event);
+    }
+  }
+
+  past.sort((a, b) => {
+    const timeDiff = b.at.getTime() - a.at.getTime();
+    if (timeDiff !== 0) return timeDiff;
+    return a.event.line - b.event.line;
+  });
+
+  return { upcoming: buildTimeline(upcoming, now), past };
+}
+
+/**
+ * Насколько позднее своего времени событие ещё объявляется начавшимся. Отрисовка на границе
+ * минуты приходит с запасом TICK_GRACE_MS, а фоновая вкладка может опоздать на минуту;
+ * позже (страница долго спала) событие уже не объявляется.
+ */
+export const STARTED_WINDOW_MS = 120_000;
+
+/**
+ * Событие, начавшееся между двумя отрисовками: на прошлой отрисовке оно было ближайшим
+ * (`next`), а теперь его время пришло. null — ничего не началось: ближайшего не было
+ * или его время ещё не наступило.
+ */
+export function startedEvent(previousNext: TimelineEntry | null, now: Date): ScheduleEvent | null {
+  if (previousNext === null) {
+    return null;
+  }
+  const elapsedMs = now.getTime() - previousNext.at.getTime();
+  if (elapsedMs < 0 || elapsedMs >= STARTED_WINDOW_MS) {
+    return null;
+  }
+  return previousNext.event;
+}
+
+/** Сообщение о начале события — для тоста и программ чтения с экрана. */
+export function startedMessage(event: ScheduleEvent): string {
+  return `Началось: ${event.label}`;
+}

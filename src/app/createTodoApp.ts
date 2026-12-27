@@ -3,6 +3,8 @@ import {
   addTodo,
   parseTodos,
   pruneTodos,
+  removeTodo,
+  renameTodo,
   resetDailyTodos,
   serializeTodos,
   sortTodos,
@@ -15,13 +17,25 @@ import type { TodoStorage } from '../services/storage';
 import type { Ticker } from '../services/ticker';
 import type { VisibilitySource } from '../services/visibility';
 import type { TodoView } from '../ui/todoView';
+import type { Undo } from './createUndo';
 import { isToggleClick } from './toggleClick';
 
-/** Вопрос, которым приложение переспрашивает перед удалением всех задач. */
-export const CLEAR_CONFIRM_MESSAGE = 'Удалить все задачи? Отменить это действие будет нельзя.';
+/** Вопрос, которым приложение переспрашивает перед удалением всех задач; удаление можно отменить из тоста. */
+export const CLEAR_CONFIRM_MESSAGE = 'Удалить все задачи?';
 
-/** Вопрос перед удалением всех ежедневных задач. */
-export const DAILY_CLEAR_CONFIRM_MESSAGE = 'Удалить все ежедневные задачи? Отменить это действие будет нельзя.';
+/** Текст тоста отмены после удаления всех задач. */
+export const CLEAR_UNDO_LABEL = 'Все задачи удалены';
+
+/** Тексты очистки всего списка: подтверждение и отмена. */
+interface TodoClearTexts {
+  readonly confirmMessage: string;
+  readonly undoLabel: string;
+}
+
+/** Текст тоста отмены после удаления одной задачи. */
+export function deletedTodoLabel(title: string): string {
+  return `Удалена задача: ${title}`;
+}
 
 /** Запас, чтобы сброс отметок пришёлся уже после полуночи, а не на границу суток. */
 export const MIDNIGHT_GRACE_MS = 100;
@@ -30,15 +44,20 @@ export const MIDNIGHT_GRACE_MS = 100;
 export interface TodoAppDependencies {
   readonly input: HTMLInputElement;
   readonly addButton: HTMLButtonElement;
-  /** Кнопка «Очистить всё»: удаляет все задачи после подтверждения. */
-  readonly clearButton: HTMLButtonElement;
+  /**
+   * Кнопка «Очистить всё»: удаляет все задачи после подтверждения.
+   * Не у всякого списка она есть — ежедневные задачи разом не стирают.
+   */
+  readonly clearButton?: HTMLButtonElement;
   /** Список задач; клики по строкам задач — по галочке, тексту или полям строки — обрабатываются делегированием. */
   readonly list: HTMLElement;
   readonly storage: TodoStorage;
   readonly clock: Clock;
-  /** Диалог подтверждения удаления всех задач. */
-  readonly confirmDialog: ConfirmDialog;
+  /** Диалог подтверждения удаления всех задач — нужен только списку с кнопкой «Очистить всё». */
+  readonly confirmDialog?: ConfirmDialog;
   readonly view: TodoView;
+  /** Отмена последнего разрушающего действия; без неё удаление не отменяется. */
+  readonly undo?: Undo;
 }
 
 /** Зависимости для создания приложения ежедневных задач. */
@@ -75,8 +94,8 @@ interface TodoRules {
   restore(items: readonly TodoItem[], now: Date): readonly TodoItem[];
   /** Приводит список к текущему моменту во время работы приложения; тот же массив, если ничего не изменилось. */
   advance(items: readonly TodoItem[], now: Date): readonly TodoItem[];
-  /** Вопрос перед удалением всех задач списка. */
-  readonly clearMessage: string;
+  /** Очистка всего списка; отсутствие — кнопки «Очистить всё» у этого списка нет. */
+  readonly clear?: TodoClearTexts;
 }
 
 /** Обычные задачи: выполненные больше недели назад удаляются; сами по себе они не меняются. */
@@ -88,14 +107,16 @@ const TODO_RULES: TodoRules = {
   advance(items) {
     return items;
   },
-  clearMessage: CLEAR_CONFIRM_MESSAGE,
+  clear: { confirmMessage: CLEAR_CONFIRM_MESSAGE, undoLabel: CLEAR_UNDO_LABEL },
 };
 
-/** Ежедневные задачи: отметка выполнения сбрасывается в новый день; сами задачи не удаляются. */
+/**
+ * Ежедневные задачи: отметка выполнения сбрасывается в новый день; сами задачи не удаляются —
+ * поэтому список нельзя стереть разом: кнопки «Очистить всё» у него нет.
+ */
 const DAILY_TODO_RULES: TodoRules = {
   restore: resetDailyTodos,
   advance: resetDailyTodos,
-  clearMessage: DAILY_CLEAR_CONFIRM_MESSAGE,
 };
 
 /** Слежение за временем: таймер до полуночи и видимость страницы. */
@@ -116,6 +137,9 @@ export function createTodoApp(deps: TodoAppDependencies): TodoApp {
  * отметки сбрасываются и задачи снова ждут выполнения. Сброс происходит в 00:00, пока страница
  * открыта, при возврате на страницу, при открытии вкладки и при запуске — если страница
  * была закрыта в момент смены суток.
+ *
+ * Кнопки «Очистить всё» у списка нет: ежедневные задачи — не разовые дела, стереть весь
+ * список разом нельзя, отдельную задачу удаляют кнопкой в её строке.
  */
 export function createDailyTodoApp(deps: DailyTodoAppDependencies): DailyTodoApp {
   return createTaskListApp(deps, DAILY_TODO_RULES, { ticker: deps.ticker, page: deps.page });
@@ -123,11 +147,14 @@ export function createDailyTodoApp(deps: DailyTodoAppDependencies): DailyTodoApp
 
 function createTaskListApp(deps: TodoAppDependencies, rules: TodoRules, tracking: TimeTracking | null): DailyTodoApp {
   let started = false;
+  /** Номер запуска: восстановление после отмены не возвращает прежний список, если с тех пор приложение перезапускалось (например, загрузили конфигурацию). */
+  let epoch = 0;
   let items: readonly TodoItem[] = [];
   let addButtonListener: (() => void) | null = null;
   let inputListener: ((event: KeyboardEvent) => void) | null = null;
   let listListener: ((event: Event) => void) | null = null;
   let clearButtonListener: (() => void) | null = null;
+  let dblClickListener: ((event: MouseEvent) => void) | null = null;
   let visibilityListener: (() => void) | null = null;
 
   function persist(): void {
@@ -147,14 +174,77 @@ function createTaskListApp(deps: TodoAppDependencies, rules: TodoRules, tracking
     return true;
   }
 
-  /** Удаляет все задачи — выполненные и невыполненные — после подтверждения. Пустой список не очищается. */
-  function clearAll(): void {
-    if (items.length === 0 || !deps.confirmDialog.confirm(rules.clearMessage)) {
+  /**
+   * Возвращает список, каким он был до разрушающего действия, — тот же путь, что и действие
+   * пользователя: запись в наблюдаемое хранилище и отрисовка. Ничего не делает, если с тех пор
+   * приложение перезапускалось или остановлено: его состояние уже другое.
+   */
+  function restoreSnapshot(snapshot: readonly TodoItem[], snapshotEpoch: number): void {
+    if (!started || snapshotEpoch !== epoch) {
       return;
     }
+    items = snapshot;
+    persist();
+    deps.view.render(items);
+  }
+
+  /** Запоминает разрушенное состояние для отмены, если отмена подключена. */
+  function offerUndo(label: string, restore: () => void): void {
+    deps.undo?.push({ label, restore });
+  }
+
+  /** Удаляет все задачи — выполненные и невыполненные — после подтверждения. Пустой список не очищается. */
+  function clearAll(texts: TodoClearTexts, confirmDialog: ConfirmDialog): void {
+    if (items.length === 0 || !confirmDialog.confirm(texts.confirmMessage)) {
+      return;
+    }
+    const previous = items;
+    const snapshotEpoch = epoch;
     items = [];
     persist();
     deps.view.render(items);
+    offerUndo(texts.undoLabel, () => restoreSnapshot(previous, snapshotEpoch));
+  }
+
+  /** Правка названия: пустое название ничего не меняет. Правка — не разрушительное действие, в отмену не попадает. */
+  function rename(target: TodoItem, title: string): void {
+    const next = renameTodo(items, target, title);
+    if (next === items) {
+      return;
+    }
+    items = next;
+    persist();
+    deps.view.render(items);
+  }
+
+  /**
+   * Удаляет одну задачу — с отменой из тоста. Фокус был в списке (например, на кнопке
+   * «Удалить»): он переходит на кнопку отметки соседней строки — следующей, а если
+   * удалена последняя, — предыдущей, — а когда задач не осталось, в поле ввода.
+   */
+  function remove(target: TodoItem): void {
+    const doc = deps.list.ownerDocument;
+    const active = doc.activeElement;
+    const hadFocus = active !== null && deps.list.contains(active);
+    const index = items.indexOf(target);
+    if (index === -1) {
+      return;
+    }
+    const previous = items;
+    const snapshotEpoch = epoch;
+    items = removeTodo(items, target);
+    persist();
+    deps.view.render(items);
+    offerUndo(deletedTodoLabel(target.title), () => restoreSnapshot(previous, snapshotEpoch));
+    if (hadFocus) {
+      const neighbor = items[Math.min(index, items.length - 1)];
+      if (neighbor === undefined) {
+        deps.input.focus();
+      }
+      else {
+        deps.view.focusCheck(neighbor);
+      }
+    }
   }
 
   function toggle(target: TodoItem): void {
@@ -215,6 +305,7 @@ function createTaskListApp(deps: TodoAppDependencies, rules: TodoRules, tracking
         return;
       }
       started = true;
+      epoch += 1;
 
       restore();
 
@@ -231,8 +322,21 @@ function createTaskListApp(deps: TodoAppDependencies, rules: TodoRules, tracking
       };
       deps.input.addEventListener('keydown', inputListener);
 
+      // Сначала — кнопки действий строки: их клик действует даже после двойного щелчка
+      // или выделения текста. Идёт правка названия — отметка кликом не переключается.
       listListener = (event) => {
-        if (!isToggleClick(event, deps.list)) {
+        const action = deps.view.actionFor(event.target);
+        if (action !== null) {
+          const target = deps.view.itemFor(event.target);
+          if (target !== null && action === 'delete') {
+            remove(target);
+          }
+          else if (target !== null) {
+            deps.view.beginEdit(target);
+          }
+          return;
+        }
+        if (deps.view.isEditing() || !isToggleClick(event, deps.list)) {
           return;
         }
         const target = deps.view.itemFor(event.target);
@@ -242,10 +346,34 @@ function createTaskListApp(deps: TodoAppDependencies, rules: TodoRules, tracking
       };
       deps.list.addEventListener('click', listListener);
 
-      clearButtonListener = () => {
-        clearAll();
+      // Двойной щелчок по названию открывает правку (отметку двойной щелчок и так не переключает).
+      dblClickListener = (event) => {
+        if (deps.view.isEditing() || !deps.view.isTitle(event.target)) {
+          return;
+        }
+        const target = deps.view.itemFor(event.target);
+        if (target !== null) {
+          deps.view.beginEdit(target);
+        }
       };
-      deps.clearButton.addEventListener('click', clearButtonListener);
+      deps.list.addEventListener('dblclick', dblClickListener);
+
+      // Enter и потеря фокуса поля правки: сохранённое название меняет задачу.
+      deps.view.onEdit((target, title) => {
+        rename(target, title);
+      });
+
+      // «Очистить всё» есть только у обычных задач: ежедневные разом не стирают —
+      // их список переживает дни, сбрасываются лишь отметки.
+      const clearButton = deps.clearButton;
+      const confirmDialog = deps.confirmDialog;
+      if (clearButton !== undefined && rules.clear !== undefined && confirmDialog !== undefined) {
+        const texts = rules.clear;
+        clearButtonListener = () => {
+          clearAll(texts, confirmDialog);
+        };
+        clearButton.addEventListener('click', clearButtonListener);
+      }
 
       if (tracking !== null) {
         // Страница могла спать в момент смены суток: вернувшись на неё, список проверяется сразу.
@@ -282,7 +410,12 @@ function createTaskListApp(deps: TodoAppDependencies, rules: TodoRules, tracking
         listListener = null;
       }
 
-      if (clearButtonListener !== null) {
+      if (dblClickListener !== null) {
+        deps.list.removeEventListener('dblclick', dblClickListener);
+        dblClickListener = null;
+      }
+
+      if (clearButtonListener !== null && deps.clearButton !== undefined) {
         deps.clearButton.removeEventListener('click', clearButtonListener);
         clearButtonListener = null;
       }

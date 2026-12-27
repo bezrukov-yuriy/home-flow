@@ -1,4 +1,4 @@
-import type { ParseResult, ScheduleEvent } from '../domain/types';
+import type { ParseResult, ScheduleEvent, TimelineEntry } from '../domain/types';
 import type { Clock } from '../services/clock';
 import type { ScheduleStorage } from '../services/storage';
 import type { Ticker } from '../services/ticker';
@@ -11,8 +11,9 @@ import {
   serializeSchedule,
   toStoredEvent,
 } from '../domain/schedule';
-import { buildTimeline } from '../domain/timeline';
+import { startedEvent, startedMessage, splitTimeline } from '../domain/timeline';
 import { msUntilNextMinute } from '../domain/format';
+import type { ToastView } from '../ui/toastView';
 
 /** Зависимости для создания приложения расписания. */
 export interface ScheduleAppDependencies {
@@ -23,6 +24,11 @@ export interface ScheduleAppDependencies {
   readonly view: DayScheduleView;
   /** По умолчанию — document. */
   readonly page?: VisibilitySource;
+  /**
+   * Тосты: начало ближайшего события объявляется сообщением «Началось: …» — на любой вкладке.
+   * Без него событие просто исчезает из списка, как прежде.
+   */
+  readonly toast?: Pick<ToastView, 'show'>;
 }
 
 /** Приложение расписания дня. */
@@ -42,11 +48,22 @@ export function createScheduleApp(
   let started = false;
   let inputListener: (() => void) | null = null;
   let visibilityListener: (() => void) | null = null;
+  /** Ближайшее событие прошлой отрисовки: по нему узнаётся, что событие началось. */
+  let previousNext: TimelineEntry | null = null;
 
   /** Рисует результат разбора и планирует следующее обновление на границе минуты. */
   function show(result: ParseResult): void {
     const now = deps.clock.now();
-    deps.view.render(buildTimeline(result.events, now), result.issues);
+    // Прошедшие события уходят в свёрнутый блок «Прошедшие сегодня», будущие — в список.
+    const { upcoming, past } = splitTimeline(result.events, now);
+    // Отсчёт обновляется каждую минуту — он не для программ чтения с экраном; объявляется
+    // только начало события, и только после того, как событие уже было ближайшим.
+    const startedNow = startedEvent(previousNext, now);
+    if (startedNow !== null && deps.toast !== undefined) {
+      deps.toast.show({ text: startedMessage(startedNow) });
+    }
+    previousNext = upcoming.next;
+    deps.view.render(upcoming, result.issues, past);
     deps.ticker.cancel();
     deps.ticker.schedule(() => app.refresh(), msUntilNextMinute(now, TICK_GRACE_MS));
   }
@@ -96,6 +113,8 @@ export function createScheduleApp(
         return;
       }
       started = true;
+      // При запуске ничего не объявляется: начало события узнаётся только по прошлой отрисовке.
+      previousNext = null;
 
       restore();
 

@@ -6,7 +6,7 @@ import type { Clock } from '../services/clock';
 import type { Ticker } from '../services/ticker';
 import type { TodoView } from '../ui/todoView';
 import { createTodoView } from '../ui/todoView';
-import { createDailyTodoApp, DAILY_CLEAR_CONFIRM_MESSAGE, MIDNIGHT_GRACE_MS } from './createTodoApp';
+import { createDailyTodoApp, MIDNIGHT_GRACE_MS } from './createTodoApp';
 import type { DailyTodoApp, DailyTodoAppDependencies } from './createTodoApp';
 
 class FakeClock implements Clock {
@@ -74,6 +74,7 @@ describe('createDailyTodoApp', () => {
   let confirmMock: Mock<(message: string) => boolean>;
   let input: HTMLInputElement;
   let addButton: HTMLButtonElement;
+  /** Кнопка «Очистить всё» — только для проверки, что ежедневный список её игнорирует; в зависимостях её нет. */
   let clearButton: HTMLButtonElement;
   let list: HTMLElement;
   let page: {
@@ -89,16 +90,20 @@ describe('createDailyTodoApp', () => {
       render: viewRenderMock,
       itemFor: viewItemForMock,
       focusCheck: viewFocusCheckMock,
+      actionFor: () => null,
+      isTitle: () => false,
+      isEditing: () => false,
+      beginEdit: () => undefined,
+      endEdit: () => undefined,
+      onEdit: () => undefined,
       setStorageWarning: viewSetStorageWarningMock,
     };
     return {
       input,
       addButton,
-      clearButton,
       list,
       storage: { load: storageLoadMock, save: storageSaveMock },
       clock,
-      confirmDialog: { confirm: confirmMock },
       view,
       ticker,
       page,
@@ -315,17 +320,20 @@ describe('createDailyTodoApp', () => {
     expect(app.items()).toEqual([task]);
   });
 
-  it('clear button asks with the daily message and removes every task after agreement', () => {
-    storageLoadMock.mockReturnValue(serializeTodos([done('Сегодня', new Date(2026, 11, 15, 10, 0))]));
-    app.start();
+  it('has no "clear all": even a clear button passed in the dependencies is ignored, the tasks stay', () => {
+    const task = done('Сегодня', new Date(2026, 11, 15, 10, 0));
+    storageLoadMock.mockReturnValue(serializeTodos([task]));
+    const withButton = createDailyTodoApp(
+      makeDeps({ clearButton, confirmDialog: { confirm: confirmMock } }),
+    );
+    withButton.start();
     storageSaveMock.mockClear();
 
     clearButton.click();
 
-    expect(confirmMock).toHaveBeenCalledTimes(1);
-    expect(confirmMock).toHaveBeenCalledWith(DAILY_CLEAR_CONFIRM_MESSAGE);
-    expect(app.items()).toEqual([]);
-    expect(storageSaveMock.mock.calls.at(-1)?.[0]).toBe('[]');
+    expect(confirmMock).not.toHaveBeenCalled();
+    expect(withButton.items()).toEqual([task]);
+    expect(storageSaveMock).not.toHaveBeenCalled();
   });
 
   it('adding a task works like in the regular list: first in the list, saved and rendered', () => {
@@ -377,12 +385,12 @@ describe('createDailyTodoApp', () => {
   it('with the real view: the reset removes the "done" mark from the rows', () => {
     const storageWarning = document.createElement('p');
     document.body.append(storageWarning);
-    const wired = createDailyTodoApp(makeDeps({ view: createTodoView({ list, storageWarning, clearButton }) }));
+    // Кнопки «Очистить всё» в представлении нет — и представление работает без неё.
+    const wired = createDailyTodoApp(makeDeps({ view: createTodoView({ list, storageWarning }) }));
     storageLoadMock.mockReturnValue(serializeTodos([done('Сегодня', new Date(2026, 11, 15, 10, 0))]));
 
     wired.start();
     expect(list.querySelector('.todo.done')).not.toBeNull();
-    expect(clearButton.disabled).toBe(false);
 
     clock.current = NEXT_DAY;
     wired.refresh();

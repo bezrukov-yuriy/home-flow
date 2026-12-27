@@ -1,22 +1,59 @@
+/**
+ * Список задач: по строке на задачу; элементы строк переиспользуются между отрисовками
+ * (новые добавляются, пропавшие удаляются), поэтому объект задачи — ключ карты узлов.
+ *
+ * Строка: кнопка-отметка, название и кнопки действий — «Изменить» (правка названия)
+ * и «Удалить» (кнопки `.todo-edit-button` и `.todo-delete-button`). Клики по списку приложение разбирает делегированием: сначала actionFor
+ * (нажата кнопка действия?), затем — отметка. Правка — поле вместо названия: Enter
+ * сохраняет, Esc отменяет, потеря фокуса сохраняет.
+ */
 import type { TodoItem } from '../domain/todo';
+import { createIcon } from './icons';
 
 /** Элементы DOM для представления списка задач. */
 export interface TodoViewElements {
   list: HTMLElement;
   storageWarning: HTMLElement;
-  /** Кнопка «Очистить всё»: доступна, только когда в списке есть задачи. */
-  clearButton: HTMLButtonElement;
+  /**
+   * Кнопка «Очистить всё»: доступна, только когда в списке есть задачи.
+   * Не у всякого списка она есть — у ежедневных задач список нельзя стереть разом.
+   */
+  clearButton?: HTMLButtonElement;
+  /**
+   * Сообщение пустого списка («Задач нет») — сосед списка, не его ребёнок:
+   * показывается, когда задач нет. Без него список просто пуст.
+   */
+  emptyState?: HTMLElement;
 }
+
+/** Действие кнопки строки: изменить название или удалить задачу. */
+export type TodoAction = 'edit' | 'delete';
 
 /** Представление списка задач. */
 export interface TodoView {
   /**
    * Полностью обновляет список: порядок элементов равен порядку задач в массиве.
-   * Кнопка «Очистить всё» доступна, только когда список не пуст.
+   * Кнопка «Очистить всё», если она есть, доступна, только когда список не пуст; когда задач нет,
+   * показывается сообщение пустого списка (если оно передано). Правка не прерывается.
    */
   render(items: readonly TodoItem[]): void;
   /** Задача, которой принадлежит нажатый элемент — кнопка отметки, текст или поля строки, — или null, если клик мимо строк задач. */
   itemFor(target: EventTarget | null): TodoItem | null;
+  /** Какая кнопка действия строки — «Изменить» или «Удалить» — под целью события; null, если это не кнопка действия. */
+  actionFor(target: EventTarget | null): TodoAction | null;
+  /** Цель события — название задачи (по двойному щелчку открывается правка). */
+  isTitle(target: EventTarget | null): boolean;
+  /** Идёт ли правка названия: клики по списку отметку тогда не переключают. */
+  isEditing(): boolean;
+  /** Открывает правку названия задачи: вместо названия — поле с текущим текстом, фокус в нём. */
+  beginEdit(item: TodoItem): void;
+  /** Закрывает правку, не сохраняя изменений. */
+  endEdit(): void;
+  /**
+   * Подписывает на сохранение названия: Enter и потеря фокуса полем правки сообщают
+   * новый текст, если он не пуст и изменился.
+   */
+  onEdit(listener: (item: TodoItem, title: string) => void): void;
   /** Переводит фокус на кнопку отметки задачи — например, после её перестановки в списке. */
   focusCheck(item: TodoItem): void;
   /** Показывает или прячет предупреждение, что задачи не сохраняются. */
@@ -27,41 +64,71 @@ export interface TodoView {
 interface ItemNodes {
   readonly li: HTMLLIElement;
   readonly button: HTMLButtonElement;
-  readonly title: HTMLElement;
+  readonly title: HTMLSpanElement;
+  readonly editButton: HTMLButtonElement;
+  readonly deleteButton: HTMLButtonElement;
+  /** Поле правки: есть, только пока задача редактируется. */
+  editInput: HTMLInputElement | null;
 }
 
-/** Значок кнопки отметки. */
-const CHECK_MARK = '✓';
+/** Создаёт кнопку действия строки — иконку с именем для программ чтения с экраном. */
+function buildAction(
+  doc: Document,
+  className: string,
+  icon: 'pencil' | 'trash',
+  label: string,
+): HTMLButtonElement {
+  const button = doc.createElement('button');
+  button.type = 'button';
+  button.className = `todo-action ${className}`;
+  button.setAttribute('aria-label', label);
+  button.title = label;
+  button.replaceChildren(createIcon(doc, icon));
+  return button;
+}
 
 /** Создаёт представление списка задач из элементов DOM. */
 export function createTodoView(elements: TodoViewElements): TodoView {
-  const { list, storageWarning, clearButton } = elements;
+  const { list, storageWarning, clearButton, emptyState } = elements;
   const doc = list.ownerDocument;
   const seen = new Map<TodoItem, ItemNodes>();
   let rendered: readonly TodoItem[] = [];
   let ordered: HTMLLIElement[] = [];
+  /** Задача, название которой правится; null — правки нет. */
+  let editing: TodoItem | null = null;
+  let editListener: ((item: TodoItem, title: string) => void) | null = null;
 
   function build(): ItemNodes {
     const li = doc.createElement('li');
     li.className = 'todo';
 
+    // Кнопка-отметка — круг с галочкой (SVG-иконка); имя кнопки читают программы чтения с экрана.
     const button = doc.createElement('button');
     button.type = 'button';
     button.className = 'todo-check';
-    button.textContent = CHECK_MARK;
+    button.replaceChildren(createIcon(doc, 'check'));
     button.setAttribute('aria-label', 'Выполнена');
 
     const title = doc.createElement('span');
     title.className = 'todo-title';
 
-    li.append(button, title);
-    return { li, button, title };
+    const editButton = buildAction(doc, 'todo-edit-button', 'pencil', 'Изменить');
+    const deleteButton = buildAction(doc, 'todo-delete-button', 'trash', 'Удалить');
+    const actions = doc.createElement('span');
+    actions.className = 'todo-actions';
+    actions.append(editButton, deleteButton);
+
+    li.append(button, title, actions);
+    return { li, button, title, editButton, deleteButton, editInput: null };
   }
 
   function apply(nodes: ItemNodes, item: TodoItem): void {
     nodes.li.classList.toggle('done', item.check);
     nodes.button.setAttribute('aria-pressed', item.check ? 'true' : 'false');
-    nodes.title.textContent = item.title;
+    // Правка не прерывается перерисовкой: в поле — ещё не сохранённый текст.
+    if (editing !== item) {
+      nodes.title.textContent = item.title;
+    }
   }
 
   function render(items: readonly TodoItem[]): void {
@@ -80,6 +147,9 @@ export function createTodoView(elements: TodoViewElements): TodoView {
 
     for (const [item, nodes] of seen) {
       if (!keep.has(item)) {
+        if (editing === item) {
+          endEdit();
+        }
         nodes.li.remove();
         seen.delete(item);
       }
@@ -89,11 +159,55 @@ export function createTodoView(elements: TodoViewElements): TodoView {
     rendered = items;
     ordered = next;
 
-    clearButton.disabled = items.length === 0;
+    if (clearButton !== undefined) {
+      clearButton.disabled = items.length === 0;
+    }
+    if (emptyState !== undefined) {
+      emptyState.hidden = items.length > 0;
+    }
+  }
+
+  /** Закрывает правку: поле заменяется названием; фокус остаётся там, где был. */
+  function endEdit(): void {
+    if (editing === null) {
+      return;
+    }
+    const item = editing;
+    const nodes = seen.get(item);
+    editing = null;
+    if (nodes === undefined || nodes.editInput === null) {
+      return;
+    }
+    nodes.editInput.replaceWith(nodes.title);
+    nodes.editInput = null;
+    nodes.title.textContent = item.title;
+  }
+
+  /**
+   * Завершает правку: сообщает новый текст, если он не пуст и изменился.
+   * После Enter фокус — на кнопке отметки той же строки: строка узнаётся по месту,
+   * потому что после сохранения задача — уже другой объект, и строка строится заново.
+   */
+  function commitEdit(item: TodoItem, focusCheck: boolean): void {
+    const nodes = seen.get(item);
+    const position = nodes === undefined ? -1 : ordered.indexOf(nodes.li);
+    const title = nodes?.editInput?.value.trim() ?? '';
+    endEdit();
+    if (title !== '' && title !== item.title && editListener !== null) {
+      editListener(item, title);
+    }
+    // При потере фокуса он уже ушёл в другое место — возвращать его не нужно.
+    if (focusCheck && position >= 0) {
+      const current = rendered[position];
+      if (current !== undefined) {
+        seen.get(current)?.button.focus();
+      }
+    }
   }
 
   return {
     render,
+
     itemFor(target) {
       if (!(target instanceof Element)) {
         return null;
@@ -105,9 +219,75 @@ export function createTodoView(elements: TodoViewElements): TodoView {
       const index = ordered.findIndex((li) => li === row);
       return rendered[index] ?? null;
     },
+
+    actionFor(target) {
+      if (!(target instanceof Element)) {
+        return null;
+      }
+      const button = target.closest('.todo-action');
+      if (button === null || !list.contains(button)) {
+        return null;
+      }
+      return button.classList.contains('todo-edit-button') ? 'edit' : 'delete';
+    },
+
+    isTitle(target) {
+      return target instanceof Element && target.closest('.todo-title') !== null && list.contains(target);
+    },
+
+    isEditing() {
+      return editing !== null;
+    },
+
+    beginEdit(item) {
+      const nodes = seen.get(item);
+      if (nodes === undefined) {
+        return;
+      }
+      if (editing !== null) {
+        commitEdit(editing, false);
+      }
+      editing = item;
+      const input = doc.createElement('input');
+      input.type = 'text';
+      input.className = 'todo-edit';
+      input.value = item.title;
+      input.setAttribute('aria-label', 'Название задачи');
+      nodes.title.replaceWith(input);
+      nodes.editInput = input;
+
+      input.addEventListener('keydown', (event) => {
+        if (event.key === 'Enter' && !event.isComposing) {
+          event.preventDefault();
+          commitEdit(item, true);
+        }
+        else if (event.key === 'Escape') {
+          event.preventDefault();
+          endEdit();
+          seen.get(item)?.button.focus();
+        }
+      });
+      // Клик вне поля: правка сохраняется — но фокус остаётся там, куда его увёл клик.
+      input.addEventListener('blur', () => {
+        if (editing === item) {
+          commitEdit(item, false);
+        }
+      });
+
+      input.focus();
+      input.select();
+    },
+
+    endEdit,
+
+    onEdit(listener) {
+      editListener = listener;
+    },
+
     focusCheck(item) {
       seen.get(item)?.button.focus();
     },
+
     setStorageWarning(visible) {
       storageWarning.hidden = !visible;
     },

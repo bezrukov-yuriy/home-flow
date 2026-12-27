@@ -21,13 +21,16 @@ function publicFiles(dir = PUBLIC_DIR, prefix = ''): string[] {
   });
 }
 
-/** Оболочка: обе страницы сборки и все файлы public/, кроме самого service worker. */
+/**
+ * Оболочка: обе страницы сборки и все файлы public/, кроме самого service worker
+ * и снимков манифеста (screenshots/) — они не кэшируются.
+ */
 const SHELL: string[] = [
   './',
   './index.html',
   './plan.html',
   ...publicFiles()
-    .filter((file) => file !== 'sw.js')
+    .filter((file) => file !== 'sw.js' && !file.startsWith('screenshots/'))
     .map((file) => `./${file}`),
 ];
 

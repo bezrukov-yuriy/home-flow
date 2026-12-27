@@ -144,6 +144,22 @@ export function replaceShoppingLine(text: string, line: number, replacement: str
 }
 
 /**
+ * Убирает строку с номером line (с 1) из текста. Пустой текст и номер вне текста
+ * остаются без изменений.
+ */
+export function removeShoppingLine(text: string, line: number): string {
+  if (text === '') {
+    return text;
+  }
+  const lines = text.split('\n');
+  if (line < 1 || line > lines.length) {
+    return text;
+  }
+  lines.splice(line - 1, 1);
+  return lines.join('\n');
+}
+
+/**
  * Переносит отметки «куплено» со старого списка на заново разобранный: продукт считается тем же,
  * если совпало название. Переименованный или новый продукт не отмечен.
  * При повторяющихся названиях отметки раздаются по порядку строк.
@@ -299,8 +315,8 @@ export function sectionShopping<T extends ShoppingItem>(items: readonly T[]): re
   return sections;
 }
 
-/** Что можно изменить у продукта при работе со списком: количество, отметку «куплено» или и то и другое. */
-export type ShoppingChanges = Readonly<Partial<Pick<ShoppingItem, 'count' | 'check'>>>;
+/** Что можно изменить у продукта при работе со списком: название, количество, единицы, отметку «куплено» — по отдельности или вместе. */
+export type ShoppingChanges = Readonly<Partial<Pick<ShoppingItem, 'name' | 'count' | 'unit' | 'check'>>>;
 
 /**
  * Заменяет продукт target его изменённой копией; остальные продукты — те же объекты в том же порядке.
