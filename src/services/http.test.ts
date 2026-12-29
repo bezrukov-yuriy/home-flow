@@ -167,7 +167,7 @@ describe('requestJson', () => {
     expect(result).toEqual({
       ok: false,
       status: 400,
-      error: { code: 'invalid_credentials', message: 'Invalid login credentials', network: false },
+      error: { code: 'invalid_credentials', message: 'Invalid login credentials', network: false, status: 400 },
     });
   });
 
@@ -177,7 +177,7 @@ describe('requestJson', () => {
     expect(await requestJson(fetchMock, 'http://app.test/api/auth/login')).toEqual({
       ok: false,
       status: 500,
-      error: { code: null, message: 'Internal Server Error', network: false },
+      error: { code: null, message: 'Internal Server Error', network: false, status: 500 },
     });
   });
 
@@ -204,5 +204,42 @@ describe('requestJson', () => {
     // Тот же вид неудачи, что при отсутствии сети: приложение покажет «Нет соединения с сервером».
     expect(await pending).toEqual({ ok: false, status: null, error: { code: null, message: expect.any(String), network: true } });
     expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it('an HTML body (<!DOCTYPE html>) gives message: null and the response status', async () => {
+    const { fetchMock } = recordingFetch(() => new Response('<!DOCTYPE html><html><body>Not Found</body></html>', { status: 404 }));
+
+    expect(await requestJson(fetchMock, 'http://app.test/api/auth/login')).toEqual({
+      ok: false,
+      status: 404,
+      error: { code: null, message: null, network: false, status: 404 },
+    });
+  });
+
+  it('200 with an HTML body (not JSON) → failure with the not_api_response code and status', async () => {
+    const { fetchMock } = recordingFetch(() =>
+      new Response('<html><body>Требуется подтверждение</body></html>', {
+        status: 200,
+        headers: { 'Content-Type': 'text/html' },
+      }),
+    );
+
+    const result = await requestJson(fetchMock, 'http://app.test/api/auth/session');
+
+    expect(result).toEqual({
+      ok: false,
+      status: 200,
+      error: { code: 'not_api_response', message: null, network: false, status: 200 },
+    });
+  });
+
+  it('200 with an empty body (like 204) → ok with null body', async () => {
+    const { fetchMock } = recordingFetch(() => new Response('', { status: 200 }));
+
+    expect(await requestJson(fetchMock, 'http://app.test/api/auth/session')).toEqual({
+      ok: true,
+      status: 200,
+      body: null,
+    });
   });
 });

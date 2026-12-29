@@ -8,7 +8,7 @@ import type { ServiceError } from '../domain/types';
 
 /**
  * Время ожидания ответа сервера: запрос, не получивший ответ за это время, прерывается
- * и считается сетевой ошибкой. Три минуты — с запасом на медленный путь через туннель;
+ * и считается сетевой ошибкой. Три минуты — с запасом на медленные соединения;
  * сам сервер отвечает за доли секунды, а соединение, которое замерло, само не отвечает —
  * без предела статус «Синхронизация…» держался бы до перезагрузки.
  */
@@ -93,19 +93,27 @@ async function readBody(response: Response): Promise<unknown> {
   }
 }
 
-/** Ошибка сервера: код и текст из `{code, message}`; без них — код null и текст как есть. */
-function responseError(body: unknown): ServiceError {
+/** Ошибка сервера: код и текст из `{code, message}`; без них — код null и текст как есть.
+ * Если тело — HTML-страница (начинается с `<`), сообщение не показывается пользователю — `message: null`.
+ * Статус ответа записывается в поле `status`. */
+function responseError(body: unknown, status: number): ServiceError {
   if (isRecord(body) && typeof body['code'] === 'string') {
     const message = body['message'];
-    return { code: body['code'], message: typeof message === 'string' ? message : null, network: false };
+    return { code: body['code'], message: typeof message === 'string' ? message : null, network: false, status };
   }
-  return { code: null, message: typeof body === 'string' && body !== '' ? body : null, network: false };
+  // HTML-страница (например, 404 статического хостинга): не показываем пользователю.
+  const text = typeof body === 'string' && body !== '' ? body : null;
+  const trimmed = text !== null ? text.trimStart() : '';
+  const message = trimmed.startsWith('<') ? null : text;
+  return { code: null, message, network: false, status };
 }
 
 /**
  * Запрос к API: JSON-тело с Content-Type, токен сессии в заголовке, таймаут.
  * Успех (2xx) — ok со статусом и телом; ответ с ошибкой — ok: false с кодом и текстом сервера;
  * нет сети или таймаут — ok: false с network: true. Исключений через границу не проходит.
+ * HTML-страница в теле ответа (например, 404 статического хостинга) не показывается пользователю.
+ * Ответ 2xx с телом, которое НЕ JSON (например, страница-предупреждение туннеля), считается неудачей.
  * Тип тела отвечает вызывающий: данные приходят извне, и их проверяет он.
  */
 export async function requestJson<T>(
@@ -129,9 +137,19 @@ export async function requestJson<T>(
       body: hasBody ? JSON.stringify(request.body) : undefined,
     });
     if (response.ok) {
-      return { ok: true, status: response.status, body: (await readBody(response)) as T };
+      const body = await readBody(response);
+      // Тело успешного ответа — не JSON: страница-предупреждение туннеля вместо ответа API.
+      // Код — тот же, что NOT_API_RESPONSE_CODE в domain/types.ts (services не импортирует значения domain).
+      if (typeof body === 'string') {
+        return {
+          ok: false,
+          status: response.status,
+          error: { code: 'not_api_response', message: null, network: false, status: response.status },
+        };
+      }
+      return { ok: true, status: response.status, body: body as T };
     }
-    return { ok: false, status: response.status, error: responseError(await readBody(response)) };
+    return { ok: false, status: response.status, error: responseError(await readBody(response), response.status) };
   } catch (error) {
     return {
       ok: false,

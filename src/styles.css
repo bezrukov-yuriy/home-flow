@@ -140,9 +140,10 @@ button:not(:disabled):not(.auth-password-toggle):active {
 }
 
 /* Пустые состояния: «На сегодня событий нет», «Задач нет», «Список пуст» — соседи списков,
-   а не их дети; показываются, когда список пуст (emptyState у представлений) */
+   а не их дети; показываются, когда список пуст (emptyState у представлений).
+   Отступ сверху — как у непустого списка: подсказка или поле ввода не «приклеены» к сообщению */
 .empty-state {
-  margin: 0 0 24px;
+  margin: 16px 0 24px;
   padding: 24px 16px;
   color: var(--color-text-muted);
   font-size: 15px;
@@ -693,6 +694,32 @@ h1 {
   height: 16px;
 }
 
+/* Рукоятка перетаскивания задач */
+.todo-drag {
+  cursor: grab;
+  opacity: 0.5;
+  transition: opacity var(--duration-fast);
+}
+
+.todo:hover .todo-drag,
+.todo:focus-within .todo-drag {
+  opacity: 1;
+}
+
+.todo-drag:active {
+  cursor: grabbing;
+}
+
+/* Состояния сортировки списка */
+.sortable-active {
+  touch-action: none;
+}
+
+.sortable-dragging {
+  opacity: 0.5;
+  transition: none;
+}
+
 /* Правка названия: поле вместо текста; строка с полем не выглядит нажимаемой */
 .todo:has(.todo-edit) {
   cursor: default;
@@ -743,9 +770,9 @@ h1 {
 
 /* Покупки — список продуктов над полем ввода списка, как у расписания */
 
-/* Строка над списком: слева кнопка «Скопировать некупленное», справа — иконка «Выделить все»
-   и кнопка «Очистить купленное»; пока нечего копировать или список пуст, соответствующая кнопка
-   недоступна */
+/* Строка над списком: слева кнопка «Скопировать некупное», справа  иконка «Выделить все»;
+   пока нечего копировать или список пуст, соответствующая кнопка недоступна */
+
 
 .shopping-toolbar {
   display: flex;
@@ -1631,8 +1658,22 @@ h1 {
   .auth-dialog,
   .auth-dialog::backdrop,
   .account-menu,
-  .account-status-popup {
+  .account-status-popup,
+  .server-notice,
+  .sync-progress {
     transition: none;
+  }
+
+  .sync-progress {
+    animation: none;
+    width: 100%;
+    transform: none;
+    opacity: 0.6;
+  }
+
+  .sync-progress[data-state='synced'],
+  .sync-progress[data-state='error'] {
+    opacity: 1;
   }
 }
 
@@ -1872,7 +1913,8 @@ h1 {
   .account-menu,
   .account-status-popup,
   .toast,
-  .empty-state {
+  .empty-state,
+  .server-notice {
     border: 1px solid CanvasText;
   }
 }
@@ -1964,5 +2006,97 @@ h1 {
 @media (prefers-reduced-motion: reduce) {
   .toast {
     transition: none;
+  }
+}
+
+/* Извещение «сервер недоступен»: всплывающий блок вверху по центру, без фокуса;
+   закрывается кнопкой, Esc и сам через 10 с */
+.server-notice {
+  position: fixed;
+  top: calc(12px + env(safe-area-inset-top, 0px));
+  left: 50%;
+  z-index: 35;
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  width: min(440px, calc(100vw - 32px));
+  padding: 12px 12px 12px 16px;
+  color: var(--color-heading);
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-1);
+  opacity: 1;
+  transform: translate(-50%, 0);
+  transition: opacity var(--duration-base), transform var(--duration-base), display var(--duration-base) allow-discrete;
+}
+
+.server-notice[hidden] {
+  display: none;
+  opacity: 0;
+  transform: translate(-50%, -8px);
+}
+
+@starting-style {
+  .server-notice {
+    opacity: 0;
+    transform: translate(-50%, -8px);
+  }
+}
+
+.server-notice-text {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  font-size: 14px;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+
+.server-notice-close {
+  flex: none;
+}
+
+/* Полоса синхронизации: тонкая полоса поверх верхнего края страницы. Пока идёт запрос — ползёт
+   акцентом; сохранилось — зелёная, ошибка — красная, обе целиком и гаснут через 3 с (ui/syncProgressView.ts) */
+.sync-progress {
+  position: fixed;
+  top: 0;
+  left: 0;
+  z-index: 40;
+  width: 40%;
+  height: 3px;
+  pointer-events: none;
+  background: var(--color-accent);
+  transform: translateX(-100%);
+  animation: sync-progress 1.2s ease-in-out infinite;
+  opacity: 1;
+  transition: opacity var(--duration-base), display var(--duration-base) allow-discrete;
+}
+
+.sync-progress[hidden] {
+  display: none;
+  opacity: 0;
+  animation: none;
+}
+
+.sync-progress[data-state='synced'],
+.sync-progress[data-state='error'] {
+  width: 100%;
+  transform: none;
+  animation: none;
+}
+
+.sync-progress[data-state='synced'] {
+  background: var(--color-success);
+}
+
+.sync-progress[data-state='error'] {
+  background: var(--color-danger);
+}
+
+@keyframes sync-progress {
+  to {
+    transform: translateX(250%);
   }
 }

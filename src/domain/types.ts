@@ -92,9 +92,13 @@ export interface AuthUser {
  */
 export type SignOutReason = 'sign-out' | 'rejected';
 
-/** Событие авторизации: вход, выход, переход по ссылке восстановления пароля, обновление токена. */
+/**
+ * Событие авторизации: вход, выход, переход по ссылке восстановления пароля, обновление токена,
+ * сервер недоступен при фоновой проверке сессии (нет сети или сбой 5xx): сессия сохраняется,
+ * проверка повторяется; событие приходит один раз на период недоступности, а не на каждом повторе.
+ */
 export interface AuthEvent {
-  readonly type: 'signed-in' | 'signed-out' | 'password-recovery' | 'token-refreshed';
+  readonly type: 'signed-in' | 'signed-out' | 'password-recovery' | 'token-refreshed' | 'server-unavailable';
   /** Пользователь, к которому относится событие; null — при выходе. */
   readonly user: AuthUser | null;
   /** Только у signed-out: кто его выполнил — пользователь или сервер. */
@@ -125,7 +129,12 @@ export interface ServiceError {
   readonly message: string | null;
   /** true — запрос не дошёл до сервера: нет сети. */
   readonly network: boolean;
+  /** Статус HTTP-ответа с ошибкой; отсутствует, если ответа не было (нет сети) или ошибка пришла не из HTTP. */
+  readonly status?: number;
 }
+
+/** Код ошибки, когда сервер ответил страницей вместо JSON — например, туннель tuna показал страницу подтверждения. */
+export const NOT_API_RESPONSE_CODE = 'not_api_response';
 
 /** Успешный ответ внешнего сервиса: неудачи возвращаются результатом, а не исключением. */
 export interface ServiceSuccess {

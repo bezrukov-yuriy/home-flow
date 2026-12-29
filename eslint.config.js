@@ -24,7 +24,7 @@ export default tseslint.config(
   {
     // Служебные скрипты Node.
     files: ['scripts/**/*.mjs'],
-    languageOptions: { globals: { console: 'readonly', Buffer: 'readonly' } },
+    languageOptions: { globals: { console: 'readonly', Buffer: 'readonly', process: 'readonly', setTimeout: 'readonly' } },
   },
   {
     // Локальный сервер: Node-приложение, запускается напрямую без сборки.

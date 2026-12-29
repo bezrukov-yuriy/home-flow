@@ -1175,13 +1175,12 @@ describe('createShoppingApp: undo', () => {
   });
 });
 
-describe('createShoppingApp: delete, units, renaming and «Очистить купленное» with the real view', () => {
+describe('createShoppingApp: delete, units and renaming with the real view', () => {
   let stored: string | null;
   let input: HTMLTextAreaElement;
   let list: HTMLElement;
   let selectAllButton: HTMLButtonElement;
   let copyButton: HTMLButtonElement;
-  let clearCheckedButton: HTMLButtonElement;
   let toastShow: Mock<(message: ToastMessage) => void>;
   let undo: Undo;
   let app: ShoppingApp;
@@ -1251,7 +1250,6 @@ describe('createShoppingApp: delete, units, renaming and «Очистить ку
       list,
       selectAllButton,
       copyButton,
-      clearCheckedButton,
       storage: {
         load: () => stored,
         save: (text) => {
@@ -1268,7 +1266,6 @@ describe('createShoppingApp: delete, units, renaming and «Очистить ку
         copyNotice,
         issues,
         storageWarning,
-        clearCheckedButton,
       }),
     });
     created.start();
@@ -1287,8 +1284,7 @@ describe('createShoppingApp: delete, units, renaming and «Очистить ку
     list = document.createElement('ul');
     selectAllButton = document.createElement('button');
     copyButton = document.createElement('button');
-    clearCheckedButton = document.createElement('button');
-    document.body.append(input, list, selectAllButton, copyButton, clearCheckedButton);
+    document.body.append(input, list, selectAllButton, copyButton);
     stored = null;
     toastShow = vi.fn<(message: ToastMessage) => void>();
     undo = createUndo({ show: toastShow, hide: () => undefined }, { ticker: new SilentTicker() });
@@ -1416,43 +1412,5 @@ describe('createShoppingApp: delete, units, renaming and «Очистить ку
 
     expect(app.items()[0]?.check).toBe(false);
     expect(list.querySelector('.purchase-rename')).not.toBeNull();
-  });
-
-  it('«Очистить купленное» is disabled until something is checked', () => {
-    expect(clearCheckedButton.disabled).toBe(true);
-
-    list.querySelector<HTMLInputElement>('.purchase-check')?.click();
-    expect(clearCheckedButton.disabled).toBe(false);
-  });
-
-  it('«Очистить купленное» removes the checked lines from the field and the storage; undo returns them', () => {
-    const sugar = rowOf('сахар').querySelector<HTMLInputElement>('.purchase-check');
-    const cucumbers = rowOf('огурцы').querySelector<HTMLInputElement>('.purchase-check');
-    if (sugar === null || cucumbers === null) {
-      throw new Error('флажки не отрисованы');
-    }
-    sugar.click();
-    cucumbers.click();
-
-    clearCheckedButton.click();
-
-    expect(input.value).toBe('молоко - 2 л\nхлеб - 1 батон');
-    expect(savedRows().map((row) => row[0])).toEqual(['молоко', 'хлеб']);
-    expect(undoLabels()).toEqual(['Купленные продукты убраны']);
-    expect(clearCheckedButton.disabled).toBe(true);
-
-    toastShow.mock.calls.at(-1)?.[0].onAction?.();
-
-    expect(input.value).toBe(TEXT);
-    expect(savedRows().map((row) => [row[0], row[3]])).toEqual([['огурцы', true], ['молоко', false], ['хлеб', false], ['сахар', true]]);
-    expect(clearCheckedButton.disabled).toBe(false);
-  });
-
-  it('«Очистить купленное» does nothing when nothing is checked', () => {
-    clearCheckedButton.disabled = false;
-    clearCheckedButton.click();
-
-    expect(input.value).toBe(TEXT);
-    expect(undoLabels()).toEqual([]);
   });
 });

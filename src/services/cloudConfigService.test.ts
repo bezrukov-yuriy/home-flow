@@ -79,7 +79,7 @@ describe('createHttpCloudConfigService', () => {
 
     expect(result).toEqual({
       ok: false,
-      error: { code: 'forbidden', message: 'Access to the resource is forbidden', network: false },
+      error: { code: 'forbidden', message: 'Access to the resource is forbidden', network: false, status: 403 },
     });
     expect(onUnauthorized).not.toHaveBeenCalled();
   });
@@ -118,7 +118,7 @@ describe('createHttpCloudConfigService', () => {
     const forbidden = createStub(() => json(413, { code: 'payload_too_large', message: 'Request body is too large' }));
     expect(await forbidden.service.saveUserConfig('user-alice', CONFIG)).toEqual({
       ok: false,
-      error: { code: 'payload_too_large', message: 'Request body is too large', network: false },
+      error: { code: 'payload_too_large', message: 'Request body is too large', network: false, status: 413 },
     });
     expect(forbidden.onUnauthorized).not.toHaveBeenCalled();
 

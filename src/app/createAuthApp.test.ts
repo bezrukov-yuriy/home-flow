@@ -224,6 +224,22 @@ describe('createAuthApp', () => {
       expect(message().text).toBe(NO_NETWORK_MESSAGE);
     });
 
+    it('no network → the no-network message', async () => {
+      const deps: AuthAppDependencies = { auth, view, redirectUrl: REDIRECT_URL, retry, configureTabs };
+      app.stop();
+      app = createAuthApp(deps);
+      app.start();
+      view.open('signin');
+      fill('alice@example.test', 'secret-1');
+      await settle();
+
+      auth.signIn.mockResolvedValueOnce(failure(null, 'Failed to fetch', true));
+
+      await submitForm();
+
+      expect(message().text).toBe(NO_NETWORK_MESSAGE);
+    });
+
     it('an empty address or password is caught before any request', async () => {
       fill('', 'secret-1');
       await submitForm();

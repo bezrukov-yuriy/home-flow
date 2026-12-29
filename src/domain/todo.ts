@@ -53,8 +53,9 @@ function isTodoItem(value: unknown): value is TodoItem {
 }
 
 /**
- * Упорядочивает задачи: невыполненные — от новых к старым,
- * выполненные — в конце списка, от старых к новым (только что выполненная — в самом низу).
+ * Упорядочивает задачи: невыполненные сохраняют порядок массива (его задаёт перетаскивание;
+ * новая задача встаёт первой — addTodo уже ставит её в начало), выполненные — в конце списка,
+ * от старых к новым по dateEnd (при равных датах — порядок массива).
  * Исходный массив не меняется.
  */
 export function sortTodos(items: readonly TodoItem[]): readonly TodoItem[] {
@@ -65,8 +66,44 @@ export function sortTodos(items: readonly TodoItem[]): readonly TodoItem[] {
     if (a.check) {
       return timestamp(a.dateEnd) - timestamp(b.dateEnd);
     }
-    return timestamp(b.dateStart) - timestamp(a.dateStart);
+    // Невыполненные — стабильная сортировка: порядок массива сохраняется.
+    return 0;
   });
+}
+
+/**
+ * Переставляет невыполненную задачу `target` перед задачей `before` (тоже невыполненной);
+ * `before === null` — в конец невыполненных, перед первой выполненной. Порядок задаёт перетаскивание.
+ * Возвращает тот же массив, если ничего не меняется: задача выполнена, её нет в списке, `before` не найден или место то же.
+ */
+export function moveTodo(items: readonly TodoItem[], target: TodoItem, before: TodoItem | null): readonly TodoItem[] {
+  if (!items.includes(target) || target.check) {
+    return items;
+  }
+  const rest = items.filter((i) => i !== target);
+  let insertIndex: number;
+  if (before === null) {
+    // В конец невыполненных — индекс первой выполненной в rest, или rest.length.
+    insertIndex = rest.findIndex((i) => i.check);
+    if (insertIndex === -1) {
+      insertIndex = rest.length;
+    }
+  }
+  else {
+    const idx = rest.indexOf(before);
+    if (idx === -1) {
+      return items;
+    }
+    insertIndex = idx;
+  }
+  // Собираем результат и сравниваем поэлементно с исходным массивом.
+  const result = [...rest.slice(0, insertIndex), target, ...rest.slice(insertIndex)];
+  for (let i = 0; i < items.length; i++) {
+    if (result[i] !== items[i]) {
+      return result;
+    }
+  }
+  return items;
 }
 
 /** Добавляет задачу в начало списка. Пустой заголовок не добавляется — возвращается тот же массив. */

@@ -51,4 +51,14 @@ describe('page markup: accessibility and regions', () => {
     expect(daily).not.toContain('Очистить всё');
     expect(HTML).not.toContain('daily-clear');
   });
+
+  it('has server notice and sync progress elements with correct attributes', () => {
+    const serverNotice = /<div id="server-notice" class="server-notice" role="alert" hidden>/.exec(HTML)?.[0];
+    const serverNoticeClose = /id="server-notice-close"[^>]*aria-label="Закрыть"/.exec(HTML)?.[0];
+    const syncProgress = /<div id="sync-progress" class="sync-progress" aria-hidden="true" hidden>/.exec(HTML)?.[0];
+
+    expect(serverNotice).toBeDefined();
+    expect(serverNoticeClose).toBeDefined();
+    expect(syncProgress).toBeDefined();
+  });
 });

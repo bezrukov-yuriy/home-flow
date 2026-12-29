@@ -3,7 +3,8 @@
  * Чистая логика без DOM, хранилища и сети.
  */
 import { configValuesEqual, EMPTY_STORED_TEXT } from './config';
-import { serviceErrorMessage } from './serviceError';
+import { NOT_API_RESPONSE_MESSAGE, serviceErrorMessage } from './serviceError';
+import { NOT_API_RESPONSE_CODE } from './types';
 import type { ServiceError, SyncStatus } from './types';
 
 /** Что делает приложение после входа, сравнив данные браузера с облачными. */
@@ -100,7 +101,14 @@ export function syncStatusLabel(status: SyncStatus): string {
   }
 }
 
-/** Текст ошибки синхронизации: нет сети или общий сбой. */
+/** Текст ошибки синхронизации: нет сети, туннель требует подтверждения или общий сбой. */
 export function syncErrorMessage(error: ServiceError): string {
+  if (error.code === NOT_API_RESPONSE_CODE) {
+    return NOT_API_RESPONSE_MESSAGE;
+  }
   return serviceErrorMessage(error, syncStatusLabel('error'));
 }
+
+/** Извещение «база данных недоступна»: при открытии страницы без сервера и при неудачном сохранении. */
+export const SERVER_UNAVAILABLE_MESSAGE =
+  'База данных недоступна: сервер не отвечает. Изменения сохранены в браузере и будут синхронизированы позже.';

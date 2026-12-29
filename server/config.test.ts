@@ -39,4 +39,5 @@ describe('readServerConfig', () => {
     expect(() => readServerConfig({ PORT: '70000' }, [])).toThrow(/PORT/);
     expect(readServerConfig({ PORT: '' }, []).port).toBe(4173);
   });
+
 });

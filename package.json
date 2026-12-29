@@ -10,8 +10,9 @@
   "scripts": {
     "dev": "vite",
     "build": "tsc --noEmit && tsc -p tsconfig.server.json && vite build",
-    "start": "npm run build && npm run serve",
+    "start": "npm run build && node scripts/start-with-tunnel.mjs",
     "serve": "node server/index.ts",
+    "tunnel": "/mnt/c/Windows/System32/WindowsPowerShell/v1.0/powershell.exe -NoProfile -Command \"tuna http ${TUNNEL_PORT:-4173} --subdomain=${TUNNEL_SUBDOMAIN:-amber-squid-0478}\"",
     "typecheck": "tsc --noEmit && tsc -p tsconfig.server.json",
     "lint": "eslint .",
     "test": "vitest run",

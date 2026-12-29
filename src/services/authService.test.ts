@@ -232,7 +232,7 @@ describe('createHttpAuthService', () => {
 
     expect(result).toEqual({
       ok: false,
-      error: { code: 'invalid_credentials', message: 'Invalid login credentials', network: false },
+      error: { code: 'invalid_credentials', message: 'Invalid login credentials', network: false, status: 400 },
     });
     expect(stored.size).toBe(0);
     await settle();
@@ -272,7 +272,7 @@ describe('createHttpAuthService', () => {
 
     expect(await service.signUp('alice@example.test', 'secret-1')).toEqual({
       ok: false,
-      error: { code: 'user_already_exists', message: 'User already registered', network: false },
+      error: { code: 'user_already_exists', message: 'User already registered', network: false, status: 409 },
     });
   });
 
@@ -346,7 +346,7 @@ describe('createHttpAuthService', () => {
 
     expect(result).toEqual({
       ok: false,
-      error: { code: 'invalid_redirect_to', message: 'Redirect URL is not allowed', network: false },
+      error: { code: 'invalid_redirect_to', message: 'Redirect URL is not allowed', network: false, status: 400 },
     });
   });
 
@@ -379,7 +379,7 @@ describe('createHttpAuthService', () => {
 
     expect(result).toEqual({
       ok: false,
-      error: { code: 'weak_password', message: 'Password should be at least 6 characters', network: false },
+      error: { code: 'weak_password', message: 'Password should be at least 6 characters', network: false, status: 422 },
     });
     expect(await service.getSession()).toEqual(ALICE);
   });
@@ -480,7 +480,7 @@ describe('createHttpAuthService', () => {
 
       // Первая проверка неудачна: сессия не тронута, событий нет.
       expect(requests).toHaveLength(1);
-      expect(events).toEqual([]);
+      expect(events).toEqual([{ type: 'server-unavailable', user: ALICE }]);
       expect(storedSession(stored).expiresAt).toBe(new Date(NOW + 10 * DAY_MS).toISOString());
 
       // Повтор — ровно через 30 секунд, не раньше, и с тем же токеном.
@@ -500,12 +500,15 @@ describe('createHttpAuthService', () => {
       await advance(SESSION_CHECK_RETRY_MS);
       expect(requests).toHaveLength(4);
       expect(storedSession(stored)).toEqual({ token: TOKEN, expiresAt: SESSION_EXPIRY, user: ALICE });
-      expect(events).toEqual([{ type: 'token-refreshed', user: ALICE }]);
+      expect(events).toEqual([
+        { type: 'server-unavailable', user: ALICE },
+        { type: 'token-refreshed', user: ALICE },
+      ]);
 
       // Проверка закончена: новых запросов нет.
       await advance(SESSION_CHECK_RETRY_MS * 3);
       expect(requests).toHaveLength(4);
-      expect(events).toHaveLength(1);
+      expect(events).toHaveLength(2);
     });
 
     it('a server failure (5xx) is unavailability too; 401 after a repeat signs out once and stops', async () => {
@@ -522,7 +525,7 @@ describe('createHttpAuthService', () => {
       // Два сбойных ответа — сессия на месте, событий нет.
       expect(requests).toHaveLength(2);
       expect(stored.get(KEY)).toBe(storeSession());
-      expect(events).toEqual([]);
+      expect(events).toEqual([{ type: 'server-unavailable', user: ALICE }]);
 
       // Сервер ответил 401: вход больше не действует.
       answer = refused;
@@ -531,12 +534,15 @@ describe('createHttpAuthService', () => {
       expect(requests).toHaveLength(3);
       expect(stored.has(KEY)).toBe(false);
       expect(await service.getSession()).toBeNull();
-      expect(events).toEqual([{ type: 'signed-out', user: null, reason: 'rejected' }]);
+      expect(events).toEqual([
+        { type: 'server-unavailable', user: ALICE },
+        { type: 'signed-out', user: null, reason: 'rejected' },
+      ]);
 
       // Сессии нет — повторять нечего.
       await advance(SESSION_CHECK_RETRY_MS * 2);
       expect(requests).toHaveLength(3);
-      expect(events).toHaveLength(1);
+      expect(events).toHaveLength(2);
     });
 
     it('the first check that succeeded sends no event and is not repeated', async () => {
@@ -574,6 +580,57 @@ describe('createHttpAuthService', () => {
       await advance(SESSION_CHECK_RETRY_MS * 2);
 
       expect(requests).toHaveLength(1);
+    });
+
+
+    it('invalidate resets unavailable flag', async () => {
+      const { service, stored } = createStub({ [SESSION_URL]: () => 'offline' });
+      stored.set(KEY, storeSession());
+      const events: AuthEvent[] = [];
+      service.onAuthStateChange((event) => {
+        events.push(event);
+      });
+      await advance(0);
+
+      expect(events).toEqual([{ type: 'server-unavailable', user: ALICE }]);
+
+      // invalidate сбрасывает unavailable.
+      service.invalidate();
+      expect(events).toEqual([
+        { type: 'server-unavailable', user: ALICE },
+        { type: 'signed-out', user: null, reason: 'rejected' },
+      ]);
+    });
+
+    it('sign-out does not reset unavailable flag', async () => {
+      let online = false;
+      const { service, stored } = createStub({ [SESSION_URL]: () => (online ? sessionCheck() : 'offline') });
+      stored.set(KEY, storeSession());
+      const events: AuthEvent[] = [];
+      service.onAuthStateChange((event) => {
+        events.push(event);
+      });
+      await advance(0);
+
+      // Первое падение — событие.
+      expect(events).toEqual([{ type: 'server-unavailable', user: ALICE }]);
+
+      // Сервер ответил — проверка успешна, но unavailable остаётся true до следующего провала.
+      online = true;
+      await advance(SESSION_CHECK_RETRY_MS);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(events).toEqual([
+        { type: 'server-unavailable', user: ALICE },
+        { type: 'token-refreshed', user: ALICE },
+      ]);
+
+      // Выход — unavailable не сбрасывается, повтор отменяется.
+      await service.signOut();
+      expect(events).toEqual([
+        { type: 'server-unavailable', user: ALICE },
+        { type: 'token-refreshed', user: ALICE },
+        { type: 'signed-out', user: null, reason: 'sign-out' },
+      ]);
     });
 
     it('«Выйти» while the server is unavailable: the removed session is not checked again', async () => {
@@ -648,6 +705,30 @@ describe('createHttpAuthService', () => {
       expect(await service.getSession()).toBeNull();
       expect(events).toEqual([{ type: 'signed-out', user: null, reason: 'sign-out' }]);
       expect(requests.filter((request) => request.url === SESSION_URL)).toHaveLength(1);
+    });
+
+    it('session check returns 200 with a text body → server-unavailable event and retry', async () => {
+      vi.useFakeTimers();
+      const { service, requests, stored } = createStub({
+        [SESSION_URL]: () => new Response('<html><body>Требуется подтверждение</body></html>', { status: 200 }),
+      });
+      stored.set(KEY, JSON.stringify({ token: TOKEN, expiresAt: SESSION_EXPIRY, user: ALICE }));
+      const events: AuthEvent[] = [];
+      service.onAuthStateChange((event) => {
+        events.push(event);
+      });
+      await advance(0);
+
+      // 200 с текстовым телом — не API-ответ: считается недоступностью.
+      expect(events).toEqual([{ type: 'server-unavailable', user: ALICE }]);
+      expect(storedSession(stored).expiresAt).toBe(SESSION_EXPIRY);
+
+      // Повтор — ровно через 30 секунд.
+      await advance(SESSION_CHECK_RETRY_MS - 1);
+      await advance(1);
+      expect(requests.filter((r: StubRequest) => r.url === SESSION_URL)).toHaveLength(2);
+
+      vi.useRealTimers();
     });
   });
 

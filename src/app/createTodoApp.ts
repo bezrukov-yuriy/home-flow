@@ -1,6 +1,7 @@
 import type { TodoItem } from '../domain/todo';
 import {
   addTodo,
+  moveTodo,
   parseTodos,
   pruneTodos,
   removeTodo,
@@ -217,6 +218,17 @@ function createTaskListApp(deps: TodoAppDependencies, rules: TodoRules, tracking
     deps.view.render(items);
   }
 
+  /** Перестановка задачи: порядок задаёт перетаскивание или ↑ ↓; не разрушительное действие, в отмену не попадает. */
+  function reorder(target: TodoItem, before: TodoItem | null): void {
+    const next = moveTodo(items, target, before);
+    if (next === items) {
+      return;
+    }
+    items = next;
+    persist();
+    deps.view.render(items);
+  }
+
   /**
    * Удаляет одну задачу — с отменой из тоста. Фокус был в списке (например, на кнопке
    * «Удалить»): он переходит на кнопку отметки соседней строки — следующей, а если
@@ -326,6 +338,9 @@ function createTaskListApp(deps: TodoAppDependencies, rules: TodoRules, tracking
       // или выделения текста. Идёт правка названия — отметка кликом не переключается.
       listListener = (event) => {
         const action = deps.view.actionFor(event.target);
+        if (action === 'drag') {
+          return;
+        }
         if (action !== null) {
           const target = deps.view.itemFor(event.target);
           if (target !== null && action === 'delete') {
@@ -361,6 +376,11 @@ function createTaskListApp(deps: TodoAppDependencies, rules: TodoRules, tracking
       // Enter и потеря фокуса поля правки: сохранённое название меняет задачу.
       deps.view.onEdit((target, title) => {
         rename(target, title);
+      });
+
+      // Перестановка задачи за рукоятку или ↑ ↓: порядок не разрушительный, в отмену не попадает.
+      deps.view.onReorder((target, before) => {
+        reorder(target, before);
       });
 
       // «Очистить всё» есть только у обычных задач: ежедневные разом не стирают —

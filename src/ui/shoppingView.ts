@@ -40,15 +40,10 @@ export interface ShoppingViewElements {
   issues: HTMLElement;
   storageWarning: HTMLElement;
   /**
-   * Сообщение пустого списка («Список пуст») — сосед списка, не его ребёнок:
-   * показывается, когда продуктов нет. Без него список просто пуст.
-   */
+    * Сообщение пустого списка («Список пуст») — сосед списка, не его ребёнок:
+    * показывается, когда продуктов нет. Без него список просто пуст.
+    */
   emptyState?: HTMLElement;
-  /**
-   * Кнопка «Очистить купленное»: убирает отмеченные продукты; доступна, только когда
-   * есть отмеченные. Без неё кнопки нет — как в прежней разметке.
-   */
-  clearCheckedButton?: HTMLButtonElement;
 }
 
 /** Представление списка покупок. */
@@ -120,7 +115,7 @@ interface SectionNodes {
 
 /** Создаёт представление списка покупок из элементов DOM. */
 export function createShoppingView(elements: ShoppingViewElements): ShoppingView {
-  const { list, issues, storageWarning, selectAllButton, copyButton, copyNotice, emptyState, clearCheckedButton } = elements;
+  const { list, issues, storageWarning, selectAllButton, copyButton, copyNotice, emptyState } = elements;
   const doc = list.ownerDocument;
   const seen = new Map<string, ItemNodes>();
   const sectionsSeen = new Map<ShoppingCategoryId, SectionNodes>();
@@ -395,9 +390,6 @@ export function createShoppingView(elements: ShoppingViewElements): ShoppingView
     ordered = shownRows;
     applySelectAll(items);
     applyCopyButton(items);
-    if (clearCheckedButton !== undefined) {
-      clearCheckedButton.disabled = !items.some((item) => item.check);
-    }
     if (emptyState !== undefined) {
       emptyState.hidden = items.length > 0;
     }

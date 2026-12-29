@@ -207,6 +207,10 @@ export function createAuthApp(deps: AuthAppDependencies): AuthApp {
           }
           return;
         }
+        // Событие недоступности сервера не меняет состояние окна аккаунта.
+        if (event.type === 'server-unavailable') {
+          return;
+        }
         if (event.user === null) {
           return;
         }

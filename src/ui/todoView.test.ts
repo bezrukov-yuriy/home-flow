@@ -288,10 +288,20 @@ describe('createTodoView: row actions and editing', () => {
     document.body.innerHTML = '';
   });
 
-  it('each row ends with two action buttons — edit and delete — named for screen readers', () => {
+  it('each row has drag handle, check button, title and two action buttons — edit and delete', () => {
     expect(elements.list.children[0]?.children.length).toBe(3);
     const container = elements.list.children[0]?.children[2];
     expect(container?.className).toBe('todo-actions');
+
+    const drag = container?.querySelector<HTMLButtonElement>('button.todo-drag');
+    expect(drag?.tagName).toBe('BUTTON');
+    expect(drag?.type).toBe('button');
+    expect(drag?.className).toBe('todo-action todo-drag');
+    // Рукоятка — первая кнопка блока действий: тем же размером и видимостью, что и остальные.
+    expect(container?.firstElementChild).toBe(drag);
+    expect(drag?.getAttribute('aria-label')).toBe('Переместить задачу');
+    expect(drag?.getAttribute('title')).toBe('Перетащите, чтобы изменить порядок (или ↑ ↓)');
+    expect(drag?.querySelector('svg')?.getAttribute('data-icon')).toBe('grip-vertical');
 
     const { edit, remove } = actions(0);
     expect(edit?.tagName).toBe('BUTTON');
@@ -328,6 +338,57 @@ describe('createTodoView: row actions and editing', () => {
     expect(view.isTitle(row(elements.list, 0)?.button ?? null)).toBe(false);
     expect(view.isTitle(actions(0).edit)).toBe(false);
     expect(view.isTitle(null)).toBe(false);
+  });
+
+  it('the drag handle belongs to unfinished tasks only; a done task has no handle', () => {
+    const doneTask = toggleTodo([first], first, NOW)?.item ?? first;
+    view.render([doneTask, second]);
+
+    // Выполненная задача не переставляется: у её строки только «Изменить» и «Удалить».
+    const doneRow = row(elements.list, 0)?.li;
+    expect(doneRow?.querySelector('.todo-drag')).toBeNull();
+    expect(doneRow?.querySelectorAll('.todo-action').length).toBe(2);
+    const openRow = row(elements.list, 1)?.li;
+    expect(openRow?.querySelector('button.todo-drag')).not.toBeNull();
+    expect(openRow?.querySelectorAll('.todo-action').length).toBe(3);
+  });
+
+  it('actionFor on drag handle returns "drag"', () => {
+    const drag = elements.list.children[0]?.querySelector('button.todo-drag');
+    if (drag === null || drag === undefined) {
+      throw new Error('drag button not rendered');
+    }
+    expect(view.actionFor(drag)).toBe('drag');
+    const svg = drag.querySelector('svg');
+    expect(view.actionFor(svg)).toBe('drag');
+  });
+
+  it('onReorder: ArrowDown on a handle and a pointer drag reach the listener through the controller', () => {
+    const third = makeItem('Третья', 2);
+    view.render([first, second, third]);
+    const reorderListener = vi.fn<(item: TodoItem, before: TodoItem | null) => void>();
+    view.onReorder(reorderListener);
+
+    // Клавиша на рукоятке второй строки: встать после третьей — то есть в конец (before === null).
+    const secondHandle = elements.list.children[1]?.querySelector('.todo-drag');
+    secondHandle?.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true, cancelable: true }));
+    expect(reorderListener).toHaveBeenLastCalledWith(second, null);
+
+    // Перетаскивание первой строки вниз за вторую: настоящие pointer-события, прямоугольники строк заданы.
+    const rows = [...elements.list.querySelectorAll<HTMLElement>('.todo')];
+    rows.forEach((li, index) => {
+      vi.spyOn(li, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, index * 40, 100, 40));
+    });
+    rows[0]?.querySelector('.todo-drag')?.dispatchEvent(
+      new PointerEvent('pointerdown', { clientY: 20, button: 0, bubbles: true, cancelable: true, pointerId: 1 }),
+    );
+    expect(elements.list.classList.contains('sortable-active')).toBe(true);
+    elements.list.dispatchEvent(new PointerEvent('pointermove', { clientY: 70, bubbles: true, cancelable: true, pointerId: 1 }));
+    elements.list.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, cancelable: true, pointerId: 1 }));
+    expect(reorderListener).toHaveBeenLastCalledWith(first, third);
+    // После отпускания визуальные сдвиги сняты.
+    expect(elements.list.classList.contains('sortable-active')).toBe(false);
+    expect(rows.every((li) => li.style.transform === '')).toBe(true);
   });
 
   it('is not editing until beginEdit; beginEdit puts the title into a focused field', () => {

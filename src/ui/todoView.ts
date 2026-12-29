@@ -2,13 +2,15 @@
  * Список задач: по строке на задачу; элементы строк переиспользуются между отрисовками
  * (новые добавляются, пропавшие удаляются), поэтому объект задачи — ключ карты узлов.
  *
- * Строка: кнопка-отметка, название и кнопки действий — «Изменить» (правка названия)
- * и «Удалить» (кнопки `.todo-edit-button` и `.todo-delete-button`). Клики по списку приложение разбирает делегированием: сначала actionFor
+ * Строка: рукоятка перетаскивания (`.todo-drag`, видна только у невыполненных), кнопка-отметка,
+ * название и кнопки действий — «Изменить» (правка названия) и «Удалить» (кнопки `.todo-edit-button`
+ * и `.todo-delete-button`). Клики по списку приложение разбирает делегированием: сначала actionFor
  * (нажата кнопка действия?), затем — отметка. Правка — поле вместо названия: Enter
  * сохраняет, Esc отменяет, потеря фокуса сохраняет.
  */
 import type { TodoItem } from '../domain/todo';
 import { createIcon } from './icons';
+import { createSortableList } from './sortableList';
 
 /** Элементы DOM для представления списка задач. */
 export interface TodoViewElements {
@@ -26,8 +28,8 @@ export interface TodoViewElements {
   emptyState?: HTMLElement;
 }
 
-/** Действие кнопки строки: изменить название или удалить задачу. */
-export type TodoAction = 'edit' | 'delete';
+/** Действие кнопки строки: перетащить, изменить название или удалить задачу. */
+export type TodoAction = 'drag' | 'edit' | 'delete';
 
 /** Представление списка задач. */
 export interface TodoView {
@@ -54,6 +56,11 @@ export interface TodoView {
    * новый текст, если он не пуст и изменился.
    */
   onEdit(listener: (item: TodoItem, title: string) => void): void;
+  /**
+   * Подписывает на перестановку: перетаскивание за рукоятку или ↑ ↓ на ней;
+   * задача встаёт перед `before`, `null` — в конец невыполненных.
+   */
+  onReorder(listener: (item: TodoItem, before: TodoItem | null) => void): void;
   /** Переводит фокус на кнопку отметки задачи — например, после её перестановки в списке. */
   focusCheck(item: TodoItem): void;
   /** Показывает или прячет предупреждение, что задачи не сохраняются. */
@@ -65,6 +72,7 @@ interface ItemNodes {
   readonly li: HTMLLIElement;
   readonly button: HTMLButtonElement;
   readonly title: HTMLSpanElement;
+  readonly dragButton: HTMLButtonElement | null;
   readonly editButton: HTMLButtonElement;
   readonly deleteButton: HTMLButtonElement;
   /** Поле правки: есть, только пока задача редактируется. */
@@ -75,7 +83,7 @@ interface ItemNodes {
 function buildAction(
   doc: Document,
   className: string,
-  icon: 'pencil' | 'trash',
+  icon: 'pencil' | 'trash' | 'grip-vertical',
   label: string,
 ): HTMLButtonElement {
   const button = doc.createElement('button');
@@ -97,8 +105,9 @@ export function createTodoView(elements: TodoViewElements): TodoView {
   /** Задача, название которой правится; null — правки нет. */
   let editing: TodoItem | null = null;
   let editListener: ((item: TodoItem, title: string) => void) | null = null;
+  let reorderListener: ((item: TodoItem, before: TodoItem | null) => void) | null = null;
 
-  function build(): ItemNodes {
+  function build(item: TodoItem): ItemNodes {
     const li = doc.createElement('li');
     li.className = 'todo';
 
@@ -112,14 +121,23 @@ export function createTodoView(elements: TodoViewElements): TodoView {
     const title = doc.createElement('span');
     title.className = 'todo-title';
 
+    // Рукоятка перетаскивания — только у невыполненной задачи: выполненные не переставляются.
+    // Это кнопка действий (те же размер и видимость), первой в блоке действий.
+    const dragButton = item.check
+      ? null
+      : buildAction(doc, 'todo-drag', 'grip-vertical', 'Переместить задачу');
+    if (dragButton !== null) {
+      dragButton.title = 'Перетащите, чтобы изменить порядок (или ↑ ↓)';
+    }
+
     const editButton = buildAction(doc, 'todo-edit-button', 'pencil', 'Изменить');
     const deleteButton = buildAction(doc, 'todo-delete-button', 'trash', 'Удалить');
     const actions = doc.createElement('span');
     actions.className = 'todo-actions';
-    actions.append(editButton, deleteButton);
+    actions.append(...(dragButton === null ? [] : [dragButton]), editButton, deleteButton);
 
     li.append(button, title, actions);
-    return { li, button, title, editButton, deleteButton, editInput: null };
+    return { li, button, title, dragButton, editButton, deleteButton, editInput: null };
   }
 
   function apply(nodes: ItemNodes, item: TodoItem): void {
@@ -138,7 +156,7 @@ export function createTodoView(elements: TodoViewElements): TodoView {
     for (const item of items) {
       let nodes = seen.get(item);
       if (nodes === undefined) {
-        nodes = build();
+        nodes = build(item);
         seen.set(item, nodes);
       }
       apply(nodes, item);
@@ -205,6 +223,19 @@ export function createTodoView(elements: TodoViewElements): TodoView {
     }
   }
 
+  // Перетаскивание за рукоятку и клавиши ↑ ↓ на ней: строка опознаётся по месту в последней отрисовке.
+  createSortableList<TodoItem>(list, {
+    rowSelector: '.todo',
+    handleSelector: '.todo-drag',
+    itemFor: (row) => {
+      const index = ordered.findIndex((li) => li === row);
+      return rendered[index] ?? null;
+    },
+    onDrop: (item, before) => {
+      reorderListener?.(item, before);
+    },
+  });
+
   return {
     render,
 
@@ -223,6 +254,10 @@ export function createTodoView(elements: TodoViewElements): TodoView {
     actionFor(target) {
       if (!(target instanceof Element)) {
         return null;
+      }
+      const dragButton = target.closest('.todo-drag');
+      if (dragButton !== null && list.contains(dragButton)) {
+        return 'drag';
       }
       const button = target.closest('.todo-action');
       if (button === null || !list.contains(button)) {
@@ -282,6 +317,10 @@ export function createTodoView(elements: TodoViewElements): TodoView {
 
     onEdit(listener) {
       editListener = listener;
+    },
+
+    onReorder(listener) {
+      reorderListener = listener;
     },
 
     focusCheck(item) {

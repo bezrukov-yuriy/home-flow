@@ -14,6 +14,8 @@
  *
  * Фоновая проверка сохранённой сессии повторяется каждые SESSION_CHECK_RETRY_MS, пока сервер
  * недоступен; повтор, на который сервер ответил успехом, сообщает о себе событием token-refreshed.
+ * При первой недоступности (нет сети или 5xx) подписанты получают событие server-unavailable;
+ * повторные неудачи событие не генерируют.
  */
 import type { AuthEvent, AuthUser, ServiceError, ServiceFailure, ServiceSuccess } from '../domain/types';
 import { REQUEST_TIMEOUT_MS, requestJson } from './http';
@@ -117,6 +119,14 @@ export interface HttpAuthService extends AuthService {
  */
 function serverUnavailable(result: HttpFailure): boolean {
   return result.status === null || result.status >= 500;
+}
+
+/**
+ * Неудача со статусом 2xx при !result.ok — бывает только у страницы-предупреждения туннеля,
+ * когда fetch вернул 200 с текстовым телом вместо JSON. Сервис авторизации считает это недоступностью.
+ */
+function isNotApiFailure(result: HttpFailure): boolean {
+  return result.status !== null && result.status >= 200 && result.status < 300;
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -240,6 +250,8 @@ export function createHttpAuthService(options: HttpAuthServiceOptions): HttpAuth
   let retryTimer: ReturnType<typeof setTimeout> | null = null;
   /** Пользователь из ссылки восстановления — событие ждёт первого подписанта. */
   let recoveryUser: AuthUser | null = null;
+  /** Сервер недоступен при фоновой проверке — событие server-unavailable отправлено один раз. */
+  let unavailable = false;
 
   function emit(event: AuthEvent): void {
     for (const listener of [...listeners]) {
@@ -301,6 +313,7 @@ export function createHttpAuthService(options: HttpAuthServiceOptions): HttpAuth
   }
 
   function invalidate(): void {
+    unavailable = false;
     if (readSession() === null) {
       return;
     }
@@ -337,6 +350,7 @@ export function createHttpAuthService(options: HttpAuthServiceOptions): HttpAuth
     }
     // Новая сессия получена от ответившего сервера: повторы проверки прежней уже не нужны.
     cancelCheckRetry();
+    unavailable = false;
     writeSession(session);
     emit({ type: 'signed-in', user: session.user });
     return { ok: true };
@@ -368,7 +382,12 @@ export function createHttpAuthService(options: HttpAuthServiceOptions): HttpAuth
         // 401 — токена больше нет: сессия удаляется, подписанты получают signed-out.
         if (result.status === 401) {
           invalidate();
-        } else if (serverUnavailable(result)) {
+        } else if (serverUnavailable(result) || isNotApiFailure(result)) {
+          // Первая недоступность — событие для подписантов, повторы не дублируют.
+          if (!unavailable) {
+            unavailable = true;
+            emit({ type: 'server-unavailable', user: session.user });
+          }
           retryTimer = globalThis.setTimeout(() => {
             retryTimer = null;
             checkSession(true);
@@ -377,6 +396,7 @@ export function createHttpAuthService(options: HttpAuthServiceOptions): HttpAuth
         // Прочий отказ (4xx) — не недоступность: сессия остаётся как была, решит следующий запрос.
         return;
       }
+      unavailable = false;
       const check = readSessionCheck(result.body);
       if (check === null) {
         return;
@@ -391,6 +411,7 @@ export function createHttpAuthService(options: HttpAuthServiceOptions): HttpAuth
   const recovery = options.recovery ?? null;
   if (recovery !== null) {
     // Ссылка восстановления открыта: токен из якоря — полноценная сессия, срок назовёт сервер.
+    unavailable = false;
     const user: AuthUser = { id: recovery.userId, email: recovery.email };
     writeSession({ token: recovery.token, expiresAt: null, user });
     recoveryUser = user;
@@ -428,6 +449,7 @@ export function createHttpAuthService(options: HttpAuthServiceOptions): HttpAuth
     },
 
     async signOut() {
+      unavailable = false;
       const session = readSession();
       if (session === null) {
         return;

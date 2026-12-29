@@ -75,6 +75,7 @@ describe('createTodoApp', () => {
       beginEdit: () => undefined,
       endEdit: () => undefined,
       onEdit: () => undefined,
+      onReorder: () => undefined,
       setStorageWarning: viewSetStorageWarningMock,
     };
     return {
@@ -139,7 +140,7 @@ describe('createTodoApp', () => {
 
     app.start();
 
-    expect(app.items().map((item) => item.title)).toEqual(['Новая', 'Старая', 'Выполненная вчера']);
+    expect(app.items().map((item) => item.title)).toEqual(['Старая', 'Новая', 'Выполненная вчера']);
     expect(viewRenderMock).toHaveBeenCalledTimes(1);
     expect(viewRenderMock.mock.calls[0]?.[0]).toEqual(app.items());
     expect(storageSaveMock).not.toHaveBeenCalled();
@@ -320,7 +321,8 @@ describe('createTodoApp', () => {
     }
     clickOn(doneRow);
 
-    expect(wired.items().map((item) => [item.title, item.check])).toEqual([['Вторая', false], ['Первая', false]]);
+    // Снятие отметки возвращает задачу в конец невыполненных (порядок массива).
+    expect(wired.items().map((item) => [item.title, item.check])).toEqual([['Первая', false], ['Вторая', false]]);
     expect(list.querySelector('.done')).toBeNull();
 
     wired.stop();
@@ -511,24 +513,89 @@ describe('createTodoApp', () => {
     expect(app.items()).toEqual([]);
   });
 
-  it('items() returns the list in display order: unfinished newest first, finished at the bottom', () => {
+  it('items() keeps the saved order of unfinished tasks, finished at the bottom', () => {
     const older = makeItem('Старая', 120);
     const newer = makeItem('Новая', 10);
     const finished = makeFinished('Выполненная', 1);
     storageLoadMock.mockReturnValue(JSON.stringify([finished, older, newer]));
 
     app.start();
-    expect(app.items().map((item) => item.title)).toEqual(['Новая', 'Старая', 'Выполненная']);
+    // Невыполленные сохраняют порядок массива (из хранилища): [Старая, Новая], выполненные — в конце.
+    expect(app.items().map((item) => item.title)).toEqual(['Старая', 'Новая', 'Выполненная']);
 
-    const newest = app.items()[0];
-    if (newest === undefined) {
+    const first = app.items()[0];
+    if (first === undefined) {
       throw new Error('task not restored');
     }
-    viewItemForMock.mockReturnValue(newest);
+    viewItemForMock.mockReturnValue(first);
     clickOn(list);
 
-    expect(app.items().map((item) => item.title)).toEqual(['Старая', 'Выполненная', 'Новая']);
+    // Отмеченная задача уходит в конец; оставшиеся сохраняют порядок.
+    expect(app.items().map((item) => item.title)).toEqual(['Новая', 'Выполненная', 'Старая']);
     expect(app.items()[2]?.check).toBe(true);
+  });
+
+  it('onReorder moves tasks: reorder listener calls moveTodo', () => {
+    const storageWarning = document.createElement('p');
+    document.body.append(storageWarning);
+    const a = makeItem('A');
+    const b = makeItem('B', 10);
+    const c = makeItem('C', 20);
+    storageLoadMock.mockReturnValue(JSON.stringify([a, b, c]));
+
+    // Создаём настоящее представление и перехватываем onReorder через spy.
+    const realView = createTodoView({ list, storageWarning, clearButton });
+    const renderSpy = vi.spyOn(realView, 'render');
+    const originalOnReorder = realView.onReorder;
+    let capturedCallback: ((item: TodoItem, before: TodoItem | null) => void) | undefined;
+    (realView as unknown as Record<string, unknown>).onReorder = (cb: (item: TodoItem, before: TodoItem | null) => void) => {
+      capturedCallback = cb;
+      originalOnReorder(cb);
+    };
+
+    const wired = createTodoApp(makeDeps({ view: realView }));
+    wired.start();
+
+    expect(wired.items().map((item) => item.title)).toEqual(['A', 'B', 'C']);
+    const initialRenderCount = renderSpy.mock.calls.length;
+    storageSaveMock.mockClear();
+
+    // Используем объекты из внутреннего массива приложения (те же ссылки, что в moveTodo).
+    const items = wired.items();
+    const itemC = items[2];
+    const itemB = items[1];
+    if (itemC === undefined || itemB === undefined) {
+      throw new Error('items not found');
+    }
+
+    // Симулируем вызов onReorder от sortableList: C ставится перед B.
+    if (capturedCallback === undefined) {
+      throw new Error('onReorder callback not captured');
+    }
+    capturedCallback(itemC, itemB);
+
+    // moveTodo([A,B,C], C, B): rest=[A,B], insertIndex=1 → [A,C,B].
+    expect(wired.items().map((item) => item.title)).toEqual(['A', 'C', 'B']);
+    expect(storageSaveMock).toHaveBeenCalledTimes(1);
+    expect(renderSpy).toHaveBeenCalledTimes(initialRenderCount + 1);
+    wired.stop();
+  });
+
+  it('click on drag handle does not toggle the task', () => {
+    storageLoadMock.mockReturnValue(JSON.stringify([makeItem('Первая')]));
+    app.start();
+    storageSaveMock.mockClear();
+
+    // actionFor на рукоятке → 'drag' → клик игнорируется.
+    const actionFor = vi.fn<TodoView['actionFor']>().mockReturnValue('drag');
+    const wired = createTodoApp(makeDeps({ view: { ...makeDeps().view, actionFor } }));
+    wired.start();
+
+    list.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
+
+    expect(wired.items()[0]?.check).toBe(false);
+    expect(storageSaveMock).not.toHaveBeenCalled();
+    wired.stop();
   });
 });
 
@@ -561,6 +628,7 @@ describe('createTodoApp: undo', () => {
       beginEdit: () => undefined,
       endEdit: () => undefined,
       onEdit: () => undefined,
+      onReorder: () => undefined,
       setStorageWarning: () => undefined,
     };
   }
@@ -825,7 +893,9 @@ describe('createTodoApp: delete and edit with the real view', () => {
   });
 
   it('each row has the edit and delete buttons; a click on «Удалить» removes only that task', () => {
-    expect(row(0)?.querySelectorAll('.todo-action').length).toBe(2);
+    // Блок действий невыполненной задачи: рукоятка, «Изменить», «Удалить».
+    expect(row(0)?.querySelectorAll('.todo-action').length).toBe(3);
+    expect(row(0)?.querySelectorAll('.todo-edit-button, .todo-delete-button').length).toBe(2);
 
     click(button(1, 'todo-delete-button'));
 

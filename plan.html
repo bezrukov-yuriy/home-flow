@@ -259,15 +259,6 @@
           >
             <i data-lucide="square" aria-hidden="true"></i>
           </button>
-          <button
-            id="shopping-clear-checked"
-            class="shopping-tool"
-            type="button"
-            title="Убрать из списка продукты с отметкой «куплено»"
-            disabled
-          >
-            Очистить купленное
-          </button>
         </div>
 
         <p id="shopping-copy-notice" class="notice shopping-copy-notice" role="status" hidden></p>
@@ -374,6 +365,17 @@
         </button>
       </div>
     </dialog>
+
+    <!-- Извещение «сервер недоступен»: при открытии страницы без сервера и при неудачной синхронизации -->
+    <div id="server-notice" class="server-notice" role="alert" hidden>
+      <p id="server-notice-text" class="server-notice-text"></p>
+      <button id="server-notice-close" class="icon-button server-notice-close" type="button" aria-label="Закрыть" title="Закрыть">
+        <i data-lucide="x" aria-hidden="true"></i>
+      </button>
+    </div>
+
+    <!-- Полоса синхронизации: пока идёт запрос к серверу — ползёт, сохранилось — зелёная, ошибка — красная; гаснет через 3 с -->
+    <div id="sync-progress" class="sync-progress" aria-hidden="true" hidden></div>
 
     <div id="toasts" class="toasts" role="status" aria-live="polite"></div>
 

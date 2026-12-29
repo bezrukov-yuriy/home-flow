@@ -39,6 +39,8 @@ import { createAuthView } from './ui/authView';
 import { createConfigView } from './ui/configView';
 import { createDayScheduleView } from './ui/dayScheduleView';
 import { createShoppingView } from './ui/shoppingView';
+import { createServerNoticeView } from './ui/serverNoticeView';
+import { createSyncProgressView } from './ui/syncProgressView';
 import type { TabDefinition } from './ui/tabs';
 import { createTabsSettingsView } from './ui/tabsSettingsView';
 import { createTodoView } from './ui/todoView';
@@ -204,7 +206,6 @@ const shoppingApp = createShoppingApp({
   list: getRequiredElement('shopping-list', HTMLElement),
   selectAllButton: getRequiredElement('shopping-select-all', HTMLButtonElement),
   copyButton: getRequiredElement('shopping-copy', HTMLButtonElement),
-  clearCheckedButton: getRequiredElement('shopping-clear-checked', HTMLButtonElement),
   storage: createShoppingStorage(SHOPPING_STORAGE_KEY, getStorage),
   clipboard: createSystemClipboard(),
   undo,
@@ -213,7 +214,6 @@ const shoppingApp = createShoppingApp({
     selectAllButton: getRequiredElement('shopping-select-all', HTMLButtonElement),
     copyButton: getRequiredElement('shopping-copy', HTMLButtonElement),
     copyNotice: getRequiredElement('shopping-copy-notice', HTMLElement),
-    clearCheckedButton: getRequiredElement('shopping-clear-checked', HTMLButtonElement),
     issues: getRequiredElement('shopping-issues', HTMLElement),
     storageWarning: getRequiredElement('shopping-storage-warning', HTMLElement),
     emptyState: getRequiredElement('shopping-empty', HTMLElement),
@@ -367,6 +367,19 @@ function startAccountApps(): void {
     accountMenu: getRequiredElement('account-menu', HTMLElement),
     accountStatus: getRequiredElement('account-status', HTMLElement),
   });
+  // Полоса синхронизации сверху страницы и извещение «база данных недоступна» — их показывает ядро
+  // синхронизации (app/createCloudSyncApp.ts): полоса следует за статусом, извещение — не чаще раза в минуту.
+  const serverNotice = createServerNoticeView(
+    {
+      notice: getRequiredElement('server-notice', HTMLElement),
+      text: getRequiredElement('server-notice-text', HTMLElement),
+      closeButton: getRequiredElement('server-notice-close', HTMLButtonElement),
+    },
+    { ticker: createTicker() },
+  );
+  const syncProgress = createSyncProgressView(getRequiredElement('sync-progress', HTMLElement), {
+    ticker: createTicker(),
+  });
   const cloudSyncApp = createCloudSyncApp({
     keys: CONFIG_KEYS,
     storage: keyValueStorage,
@@ -382,6 +395,8 @@ function startAccountApps(): void {
     clock: systemClock,
     ticker: createTicker(),
     view: authView,
+    progress: syncProgress,
+    serverNotice,
     onApplied: restartTabApps,
   });
   createAuthApp({

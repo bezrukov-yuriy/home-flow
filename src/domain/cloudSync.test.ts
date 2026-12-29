@@ -8,6 +8,7 @@ import {
   syncErrorMessage,
   syncStatusLabel,
 } from './cloudSync';
+import { NOT_API_RESPONSE_MESSAGE } from './serviceError';
 import { NO_NETWORK_MESSAGE } from './serviceError';
 import type { SyncStatus } from './types';
 
@@ -126,6 +127,10 @@ describe('syncStatusLabel', () => {
 describe('syncErrorMessage', () => {
   it('no network → the common no-network text', () => {
     expect(syncErrorMessage({ code: null, message: 'Failed to fetch', network: true })).toBe(NO_NETWORK_MESSAGE);
+  });
+
+  it('not_api_response code → the tunnel confirmation message', () => {
+    expect(syncErrorMessage({ code: 'not_api_response', message: null, network: false })).toBe(NOT_API_RESPONSE_MESSAGE);
   });
 
   it('any other failure → the generic sync error, the server text is not shown', () => {

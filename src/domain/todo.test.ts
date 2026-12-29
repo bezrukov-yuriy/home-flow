@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { TodoItem } from './todo';
 import {
   addTodo,
+  moveTodo,
   parseTodos,
   pruneTodos,
   removeTodo,
@@ -60,11 +61,11 @@ describe('addTodo', () => {
 });
 
 describe('sortTodos', () => {
-  it('orders unfinished tasks from newest to oldest', () => {
+  it('keeps the array order of unfinished tasks', () => {
     const older = makeItem({ title: 'Старая', dateStart: daysAgo(3).toISOString() });
     const newer = makeItem({ title: 'Новая', dateStart: daysAgo(1).toISOString() });
 
-    expect(sortTodos([older, newer])).toEqual([newer, older]);
+    expect(sortTodos([older, newer])).toEqual([older, newer]);
   });
 
   it('places finished tasks after unfinished ones, oldest completion first', () => {
@@ -111,7 +112,7 @@ describe('toggleTodo', () => {
     expect(result?.items.map((item) => item.title)).toEqual(['Ранняя', 'Активная']);
   });
 
-  it('unchecking clears dateEnd and returns the task to the unfinished ones by dateStart', () => {
+  it('unchecking clears dateEnd and returns the task to the end of the unfinished ones', () => {
     const finished = makeItem({
       title: 'Выполненная',
       dateStart: daysAgo(1).toISOString(),
@@ -123,7 +124,7 @@ describe('toggleTodo', () => {
     const result = toggleTodo([olderActive, finished], finished, NOW);
 
     expect(result?.item).toEqual({ ...finished, check: false, dateEnd: '' });
-    expect(result?.items.map((item) => item.title)).toEqual(['Выполненная', 'Старая активная']);
+    expect(result?.items.map((item) => item.title)).toEqual(['Старая активная', 'Выполненная']);
   });
 
   it('returns null for a task that is not in the list', () => {
@@ -298,8 +299,8 @@ describe('resetDailyTodos', () => {
 
     const result = resetDailyTodos(input, NOW);
 
-    // Невыполненные — от новых к старым, выполненные сегодня — в конце списка.
-    expect(result.map((item) => item.title)).toEqual(['Новая', 'Старая', 'Сегодня']);
+    // Невыполненные — порядок массива, выполненные сегодня — в конце списка.
+    expect(result.map((item) => item.title)).toEqual(['Старая', 'Новая', 'Сегодня']);
     expect(result[2]).toBe(today);
     expect(input.map((item) => item.check)).toEqual([true, true, true]);
   });
@@ -324,6 +325,72 @@ describe('removeTodo', () => {
 
     expect(removeTodo(items, outsider)).toBe(items);
     expect(removeTodo([], outsider)).toEqual([]);
+  });
+});
+
+describe('moveTodo', () => {
+  const a = makeItem({ title: 'A' });
+  const b = makeItem({ title: 'B' });
+  const c = makeItem({ title: 'C' });
+
+  it('moves target before before', () => {
+    expect(moveTodo([a, b, c], b, a)).toEqual([b, a, c]);
+  });
+
+  it('moves up: from index 1 to index 0', () => {
+    expect(moveTodo([a, b, c], b, a)).toEqual([b, a, c]);
+  });
+
+  it('moves down: from index 0 to index 1 (before c)', () => {
+    expect(moveTodo([a, b, c], a, c)).toEqual([b, a, c]);
+  });
+
+  it('null — moves to end of unfinished (before first finished)', () => {
+    const done = makeItem({ title: 'Done', check: true, dateEnd: daysAgo(1).toISOString() });
+    expect(moveTodo([a, b, done], a, null)).toEqual([b, a, done]);
+  });
+
+  it('null with no finished tasks — goes to the very end', () => {
+    expect(moveTodo([a, b, c], a, null)).toEqual([b, c, a]);
+  });
+
+  it('returns same array for a finished target', () => {
+    const done = makeItem({ title: 'Done', check: true, dateEnd: daysAgo(1).toISOString() });
+    const input = [a, done];
+    expect(moveTodo(input, done, a)).toBe(input);
+  });
+
+  it('returns same array when target is not in list', () => {
+    const outsider = makeItem({ title: 'Outsider' });
+    const input = [a, b];
+    expect(moveTodo(input, outsider, c)).toBe(input);
+  });
+
+  it('returns same array when before is not found', () => {
+    const missing = makeItem({ title: 'Missing' });
+    const input = [a, b];
+    expect(moveTodo(input, a, missing)).toBe(input);
+  });
+
+  it('returns same array when before is the next sibling (same place)', () => {
+    const input = [a, b, c];
+    expect(moveTodo(input, a, b)).toBe(input);
+  });
+
+  it('does not mutate the input array', () => {
+    const input = [a, b, c];
+    moveTodo(input, b, a);
+    expect(input).toEqual([a, b, c]);
+  });
+
+  it('finished tasks stay after unfinished ones after move', () => {
+    const done = makeItem({ title: 'Done', check: true, dateEnd: daysAgo(1).toISOString() });
+    const input = [a, done, b];
+    const result = moveTodo(input, a, b);
+    // a переставлена перед b (индекс в rest), done остаётся на месте (перед выполненными).
+    expect(result.map((item) => item.title)).toEqual(['Done', 'A', 'B']);
+    // Исходный массив не мутирован.
+    expect(input.map((item) => item.title)).toEqual(['A', 'Done', 'B']);
   });
 });
 

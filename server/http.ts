@@ -93,28 +93,58 @@ export function readBearerToken(req: RequestWithHeaders): string | null {
 const LOCAL_HOST_PATTERN = /^(?:localhost|127\.0\.0\.1|\[::1\]|::1|0\.0\.0\.0)(?::\d+)?$/;
 
 /**
- * Хост запроса: Host, а за локальным туннелем или прокси — X-Forwarded-Host (туннель
- * обращается к серверу как к localhost и передаёт внешнее имя этим заголовком).
- * Когда сервер открыт напрямую, X-Forwarded-Host не доверяют: его подставляет сам клиент.
+ * Общий хелпер чтения хоста запроса: Host, а за локальным туннелем или прокси —
+ * X-Forwarded-Host (туннель обращается к серверу как к localhost и передаёт внешнее имя
+ * этим заголовком). Когда сервер открыт напрямую, X-Forwarded-Host не доверяют: его
+ * подставляет сам клиент. Возвращает { host, proto } — proto берётся из X-Forwarded-Proto,
+ * а без него — https если host взят из X-Forwarded-Host, иначе http.
  */
-export function readRequestHost(req: RequestWithHeaders): string | null {
+function readRequestHostInfo(req: RequestWithHeaders): { host: string | null; proto: string } {
   const host = req.headers.host?.trim().toLowerCase() ?? null;
   const forwardedHeader = req.headers['x-forwarded-host'];
   const forwarded =
     (typeof forwardedHeader === 'string' ? forwardedHeader.split(',')[0] : forwardedHeader?.[0])?.trim().toLowerCase() ??
     null;
-  if (forwarded !== null && (host === null || LOCAL_HOST_PATTERN.test(host))) {
-    return forwarded;
+  const isLocal = host === null || LOCAL_HOST_PATTERN.test(host);
+  const effectiveHost = forwarded !== null && isLocal ? forwarded : host;
+  const xForwardedProto = req.headers['x-forwarded-proto'];
+  const forwardedProto = typeof xForwardedProto === 'string' ? xForwardedProto.trim().toLowerCase() : null;
+  const proto = forwardedProto ?? (forwarded !== null && isLocal ? 'https' : 'http');
+  return { host: effectiveHost, proto };
+}
+
+/**
+ * Хост запроса: Host, а за локальным туннелем или прокси — X-Forwarded-Host (туннель
+ * обращается к серверу как к localhost и передаёт внешнее имя этим заголовком).
+ * Когда сервер открыт напрямую, X-Forwarded-Host не доверяют: его подставляет сам клиент.
+ */
+export function readRequestHost(req: RequestWithHeaders): string | null {
+  return readRequestHostInfo(req).host;
+}
+
+/**
+ * Публичный origin сервера, каким его увидел клиент: `${proto}://${host}`, где host —
+ * то же, что возвращает readRequestHost; proto — первое значение заголовка
+ * X-Forwarded-Proto в нижнем регистре, а без него — https, если хост взят из
+ * X-Forwarded-Host (за туннелем), иначе http.
+ */
+export function readRequestOrigin(req: RequestWithHeaders): string | null {
+  const info = readRequestHostInfo(req);
+  if (info.host === null) {
+    return null;
   }
-  return host;
+  return `${info.proto}://${info.host}`;
 }
 
 /**
  * Адрес, по которому ссылка восстановления возвращает в приложение. Годится только http(s)-адрес
- * с тем же host, что у запроса (браузер прислал Host, совпадающий с адресом страницы), —
- * иначе ссылку можно подстроить на чужой сайт и увести токен. null — адрес не принят.
+ * с тем же host, что у запроса (браузер прислал Host, совпадающий с адресом страницы).
+ * null — адрес не принят.
  */
-export function parseRedirectTarget(value: unknown, requestHost: string | null): URL | null {
+export function parseRedirectTarget(
+  value: unknown,
+  requestHost: string | null,
+): URL | null {
   if (typeof value !== 'string' || value === '' || requestHost === null) {
     return null;
   }
@@ -131,7 +161,8 @@ export function parseRedirectTarget(value: unknown, requestHost: string | null):
   if (url.username !== '' || url.password !== '') {
     return null;
   }
-  return url.host.toLowerCase() === requestHost ? url : null;
+  const host = url.host.toLowerCase();
+  return host === requestHost ? url : null;
 }
 
 /** Тело запроса как объект: не объект (нет тела, массив, строка) — пустой объект. */

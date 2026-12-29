@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { AUTH_MESSAGES, authErrorMessage, emailIssue, MIN_PASSWORD_LENGTH, passwordIssue, signInIssue } from './auth';
-import { NO_NETWORK_MESSAGE } from './serviceError';
+import { NOT_API_RESPONSE_MESSAGE, NO_NETWORK_MESSAGE } from './serviceError';
 import type { ServiceError } from './types';
 
 /** Ошибка сервиса без сети. */
@@ -119,5 +119,9 @@ describe('authErrorMessage', () => {
   it('an unknown error gets the fallback message; no code and no text too', () => {
     expect(authErrorMessage(failure('something_new', 'Never seen before'))).toBe(AUTH_MESSAGES.unknown);
     expect(authErrorMessage(failure(null, null))).toBe(AUTH_MESSAGES.unknown);
+  });
+
+  it('not_api_response code → the tunnel confirmation message', () => {
+    expect(authErrorMessage(failure('not_api_response', null))).toBe(NOT_API_RESPONSE_MESSAGE);
   });
 });

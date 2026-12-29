@@ -18,6 +18,7 @@ import {
   readBearerToken,
   readObject,
   readRequestHost,
+  readRequestOrigin,
   readString,
 } from '../http.ts';
 import type { Mailbox } from '../mailbox.ts';
@@ -203,8 +204,13 @@ export function createAuthRouter(deps: AuthRouteDependencies): Router {
       const token = newToken();
       const now = deps.now();
       db.insertRecoveryToken(tokenHash(token), user.id, new Date(now.getTime() + deps.recoveryTtlMs).toISOString());
-      // Ссылка строится от origin адреса страницы: через туннель она ведёт на адрес туннеля.
-      const link = `${target.origin}/api/auth/recovery/${token}?redirect_to=${encodeURIComponent(target.href)}`;
+      // Ссылка ведёт на сервер, каким его увидел клиент (напрямую, из сети, через туннель),
+      // а возвращает в приложение по адресу страницы — в том числе на GitHub Pages.
+      const origin = readRequestOrigin(req);
+      if (origin === null) {
+        throw new ApiError('invalid_redirect_to');
+      }
+      const link = `${origin}/api/auth/recovery/${token}?redirect_to=${encodeURIComponent(target.href)}`;
       deps.mailbox.deliverRecovery({ email, link, createdAt: now.toISOString() });
     }
     // Ответ один и тот же для любого адреса: существует ли аккаунт, не раскрывается.
@@ -226,8 +232,7 @@ export function createAuthRouter(deps: AuthRouteDependencies): Router {
     // Ссылка одноразовая: открывается, токен удаляется.
     db.deleteRecoveryToken(tokenHash(req.params.token));
     const session = openSession(deps, user.id);
-    // Адрес возврата — тот же host, что у запроса; иначе — корень приложения (относительный адрес:
-    // браузер разрешит его по тому же origin, даже если туннель служит страницу по https).
+    // Адрес возврата — тот же host, что у запроса, или доверенный хост из списка; иначе — корень приложения.
     const target = parseRedirectTarget(req.query['redirect_to'], readRequestHost(req));
     const base = target === null ? '/' : target.href;
     const fragment = `recovery=${encodeURIComponent(session.token)}&uid=${encodeURIComponent(user.id)}&email=${encodeURIComponent(user.email)}`;

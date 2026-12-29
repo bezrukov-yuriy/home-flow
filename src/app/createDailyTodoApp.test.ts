@@ -96,6 +96,7 @@ describe('createDailyTodoApp', () => {
       beginEdit: () => undefined,
       endEdit: () => undefined,
       onEdit: () => undefined,
+      onReorder: () => undefined,
       setStorageWarning: viewSetStorageWarningMock,
     };
     return {

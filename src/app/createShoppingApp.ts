@@ -41,14 +41,9 @@ export interface ShoppingAppDependencies {
    */
   readonly selectAllButton: HTMLButtonElement;
   /**
-   * Кнопка «Скопировать некупленное»: клик записывает в буфер обмена текст неотмеченных продуктов.
+   * Кнопка «Скопировать некупное»: клик записывает в буфер обмена текст неотмеченных продуктов.
    */
   readonly copyButton: HTMLButtonElement;
-  /**
-   * Кнопка «Очистить купленное»: убирает из списка отмеченные продукты; доступна, только
-   * когда есть отмеченные. Без неё очистки нет — как в прежней разметке.
-   */
-  readonly clearCheckedButton?: HTMLButtonElement;
   readonly storage: ShoppingStorage;
   /** Буфер обмена: в него записывается список некупленных продуктов. */
   readonly clipboard: ClipboardWriter;
@@ -63,8 +58,6 @@ export const UNDO_LABELS = {
   allChecked: 'Все продукты отмечены',
   /** «Снять выделение»: сняты все отметки. */
   allUnchecked: 'Все отметки сняты',
-  /** «Очистить купленное». */
-  checkedCleared: 'Купленные продукты убраны',
 } as const;
 
 /** Текст тоста отмены после удаления одного продукта. */
@@ -107,7 +100,6 @@ export function createShoppingApp(deps: ShoppingAppDependencies): ShoppingApp {
   let listListener: ((event: Event) => void) | null = null;
   let selectAllListener: (() => void) | null = null;
   let copyListener: (() => void) | null = null;
-  let clearCheckedListener: (() => void) | null = null;
   let dblClickListener: ((event: MouseEvent) => void) | null = null;
 
   function persist(): void {
@@ -296,27 +288,7 @@ export function createShoppingApp(deps: ShoppingAppDependencies): ShoppingApp {
   }
 
   /**
-   * «Очистить купленное»: убирает из списка продукты с отметкой «куплено»; текст поля —
-   * без их строк. Ничего не происходит, когда отмеченных нет. Действие можно отменить из тоста.
-   */
-  function clearChecked(): void {
-    if (!items.some((item) => item.check)) {
-      return;
-    }
-    const previous = snapshot();
-    const snapshotEpoch = epoch;
-    // Строки убираются снизу вверх, чтобы номера остальных не сдвигались.
-    let text = deps.input.value;
-    const lines = items.filter((item) => item.check).map((item) => item.line).sort((a, b) => b - a);
-    for (const line of lines) {
-      text = removeShoppingLine(text, line);
-    }
-    applyText(text);
-    offerUndo(UNDO_LABELS.checkedCleared, () => restoreSnapshot(previous, snapshotEpoch));
-  }
-
-  /**
-   * «Скопировать некупленное»: текст неотмеченных продуктов — в буфер обмена, по строке
+   * «Скопировать некупное»: текст неотмеченных продуктов — в буфер обмена, по строке
    * «название - количество единицы», в порядке показа. Список, поле и хранилище не меняются.
    * Если копировать нечего (в том числе список пуст), ничего не происходит. Результат записи —
    * сообщение представлению; ответ, пришедший после остановки приложения, не показывается.
@@ -435,14 +407,6 @@ export function createShoppingApp(deps: ShoppingAppDependencies): ShoppingApp {
         rename(target, name);
       });
 
-      // Отмеченные продукты уходят из списка — с отменой из тоста.
-      if (deps.clearCheckedButton !== undefined) {
-        clearCheckedListener = () => {
-          clearChecked();
-        };
-        deps.clearCheckedButton.addEventListener('click', clearCheckedListener);
-      }
-
       render();
     },
     stop() {
@@ -464,11 +428,6 @@ export function createShoppingApp(deps: ShoppingAppDependencies): ShoppingApp {
       if (copyListener !== null) {
         deps.copyButton.removeEventListener('click', copyListener);
         copyListener = null;
-      }
-
-      if (clearCheckedListener !== null && deps.clearCheckedButton !== undefined) {
-        deps.clearCheckedButton.removeEventListener('click', clearCheckedListener);
-        clearCheckedListener = null;
       }
 
       if (dblClickListener !== null) {

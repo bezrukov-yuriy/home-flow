@@ -2,7 +2,8 @@
  * Авторизация: правило пароля и перевод ошибок сервиса авторизации на русский язык.
  * Чистая логика без DOM, хранилища и таймеров.
  */
-import { NO_NETWORK_MESSAGE } from './serviceError';
+import { NOT_API_RESPONSE_MESSAGE, NO_NETWORK_MESSAGE } from './serviceError';
+import { NOT_API_RESPONSE_CODE } from './types';
 import type { ServiceError } from './types';
 
 /** Минимальная длина пароля — то же правило сервер применяет при регистрации и смене пароля. */
@@ -80,6 +81,9 @@ const MESSAGE_BY_TEXT: readonly (readonly [string, string])[] = [
 export function authErrorMessage(error: ServiceError): string {
   if (error.network) {
     return NO_NETWORK_MESSAGE;
+  }
+  if (error.code === NOT_API_RESPONSE_CODE) {
+    return NOT_API_RESPONSE_MESSAGE;
   }
   if (error.code !== null) {
     const byCode = MESSAGE_BY_CODE[error.code];

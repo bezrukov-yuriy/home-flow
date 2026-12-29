@@ -1,4 +1,5 @@
-import { resolveSyncConflict, syncErrorMessage } from '../domain/cloudSync';
+import { resolveSyncConflict, SERVER_UNAVAILABLE_MESSAGE, syncErrorMessage } from '../domain/cloudSync';
+import { isServerUnavailable } from '../domain/serviceError';
 import { buildConfigObject, readConfigValues } from '../domain/config';
 import type { AuthEvent, AuthUser, ServiceError, SyncStatus } from '../domain/types';
 import type { AuthService } from '../services/authService';
@@ -7,9 +8,14 @@ import type { CloudConfigService } from '../services/cloudConfigService';
 import type { KeyValueStorage, StorageChanges } from '../services/storage';
 import type { Ticker } from '../services/ticker';
 import type { CloudSyncView } from '../ui/cloudSyncView';
+import type { ServerNoticeView } from '../ui/serverNoticeView';
+import type { SyncProgressView } from '../ui/syncProgressView';
 
 /** Отложенное сохранение: изменения копятся, пока пользователь вводит текст, и уходят одним запросом. */
 export const CLOUD_SYNC_DELAY_MS = 1_500;
+
+/** Извещение о недоступном сервере — не чаще раза в SERVER_NOTICE_INTERVAL_MS. */
+export const SERVER_NOTICE_INTERVAL_MS = 60_000;
 
 /** Пояснения к ошибкам облачной синхронизации. */
 export const CLOUD_SYNC_MESSAGES = {
@@ -40,6 +46,10 @@ export interface CloudSyncAppDependencies {
   readonly view: CloudSyncView;
   /** Вызывается после записи облачной конфигурации в хранилище: приложения вкладок перечитывают его. */
   readonly onApplied: () => void;
+  /** Полоса синхронизации сверху страницы; без неё полосы нет. */
+  readonly progress?: SyncProgressView;
+  /** Извещение «сервер недоступен»; без него сообщение не показывается. */
+  readonly serverNotice?: ServerNoticeView;
 }
 
 /** Приложение облачной синхронизации. */
@@ -81,19 +91,36 @@ export function createCloudSyncApp(deps: CloudSyncAppDependencies): CloudSyncApp
   let applying = false;
   let stopAuth: (() => void) | null = null;
   let stopChanges: (() => void) | null = null;
+  /** Момент последнего показа извещения «сервер недоступен». */
+  let lastNoticeAt: number | null = null;
+
+  /** Извещение «база данных недоступна» — не чаще раза в SERVER_NOTICE_INTERVAL_MS. */
+  function notifyServerUnavailable(): void {
+    const now = deps.clock.now().getTime();
+    if (lastNoticeAt !== null && now - lastNoticeAt < SERVER_NOTICE_INTERVAL_MS) {
+      return;
+    }
+    lastNoticeAt = now;
+    deps.serverNotice?.show(SERVER_UNAVAILABLE_MESSAGE);
+  }
 
   function show(status: SyncStatus, error: string | null = null): void {
     deps.view.setStatus(status);
     deps.view.setError(error);
+    deps.progress?.set(status);
   }
 
   /** Неудачный ответ облака: нет сети или сбой. */
   function showCloudFailure(error: ServiceError): void {
+    if (isServerUnavailable(error)) {
+      notifyServerUnavailable();
+    }
     show(error.network ? 'offline' : 'error', syncErrorMessage(error));
   }
 
   /** Пользователь вышел: отправка в облако останавливается, данные браузера остаются. */
   function signedOut(): void {
+    lastNoticeAt = null;
     session += 1;
     user = null;
     ready = false;
@@ -232,6 +259,11 @@ export function createCloudSyncApp(deps: CloudSyncAppDependencies): CloudSyncApp
           signedOut();
           return;
         }
+        // Сервер недоступен: событие с пользователем — не запускает syncAfterSignIn.
+        if (event.type === 'server-unavailable') {
+          notifyServerUnavailable();
+          return;
+        }
         // Событие нового пользователя открывает сеанс. Обновление токена — тоже: событие приходит
         // и тогда, когда сохранённая сессия восстановилась уже после запуска (без сети getSession при
         // старте её не вернул) — это вход, без него синхронизация ждала бы перезагрузки страницы.
@@ -265,6 +297,8 @@ export function createCloudSyncApp(deps: CloudSyncAppDependencies): CloudSyncApp
       ready = false;
       saving = false;
       deps.ticker.cancel();
+      deps.serverNotice?.hide();
+      deps.progress?.hide();
 
       if (stopAuth !== null) {
         stopAuth();
