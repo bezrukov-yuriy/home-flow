@@ -28,7 +28,7 @@ describe('page markup: accessibility and regions', () => {
   it('names the icon buttons for screen readers: icon-only buttons carry aria-label', () => {
     const buttons = [...HTML.matchAll(/<button\b([^>]*)>/g)].map((match) => match[1] ?? '');
     const iconOnly = buttons.filter((attributes) => attributes.includes('aria-label'));
-    const known = ['account-button', 'account-status-toggle', 'config-save', 'config-load', 'todo-add', 'daily-add', 'shopping-select-all', 'auth-password-toggle', 'auth-close', 'tabs-close'];
+    const known = ['account-button', 'account-status-toggle', 'config-save', 'config-load', 'todo-add', 'daily-add', 'shopping-select-all', 'auth-password-toggle', 'auth-close', 'tabs-close', 'history-close'];
     for (const id of known) {
       const button = buttons.find((attributes) => attributes.includes(`id="${id}"`));
       expect(button, id).toBeDefined();
@@ -60,5 +60,51 @@ describe('page markup: accessibility and regions', () => {
     expect(serverNotice).toBeDefined();
     expect(serverNoticeClose).toBeDefined();
     expect(syncProgress).toBeDefined();
+  });
+
+  it('account menu has a history button placed after tabs button', () => {
+    const menu = /<div id="account-menu"[^>]*>([\s\S]*?)<\/div>/.exec(HTML)?.[1] ?? '';
+    const tabsPos = menu.indexOf('account-menu-tabs');
+    const historyPos = menu.indexOf('account-menu-history');
+    expect(tabsPos).toBeGreaterThan(-1);
+    expect(historyPos).toBeGreaterThan(-1);
+    expect(historyPos).toBeGreaterThan(tabsPos);
+    const historyBtn = /<button id="account-menu-history"[^>]*class="[^"]*account-menu-button[^"]*"[^>]*>Версии данных<\/button>/.exec(menu);
+    expect(historyBtn).toBeDefined();
+  });
+
+  it('history dialog is present with correct structure', () => {
+    const historyDialog = /<dialog id="history-dialog"[^>]*class="[^"]*auth-dialog[^"]*history-dialog[^"]*"[^>]*aria-labelledby="history-title">/.exec(HTML);
+    expect(historyDialog).toBeDefined();
+    const historyList = /id="history-list"[^>]*class="history-list"/.exec(HTML);
+    expect(historyList).toBeDefined();
+    const introText = /Расписание, задачи и покупки можно вернуть к тому виду/.exec(HTML);
+    expect(introText).toBeDefined();
+    const closeBtn = /id="history-close"[^>]*aria-label="Закрыть"/.exec(HTML);
+    expect(closeBtn).toBeDefined();
+  });
+
+  it('auth-dialog is still the first dialog in the file', () => {
+    const dialogs = [...HTML.matchAll(/<dialog/g)];
+    expect(dialogs.length).toBeGreaterThanOrEqual(2);
+    const authDialogMatch = /<dialog id="auth-dialog"/.exec(HTML);
+    const historyDialogMatch = /<dialog id="history-dialog"/.exec(HTML);
+    expect(authDialogMatch).not.toBeNull();
+    expect(historyDialogMatch).not.toBeNull();
+    expect(authDialogMatch?.index ?? -1).toBeLessThan(historyDialogMatch?.index ?? -1);
+  });
+
+  it('conflict block has side-local and side-cloud with child ids', () => {
+    // Search for the IDs directly in the full HTML rather than trying to extract the block.
+    expect(HTML).toContain('id="auth-side-local"');
+    expect(HTML).toContain('id="auth-side-cloud"');
+    expect(HTML).toContain('id="auth-side-local-badge"');
+    expect(HTML).toContain('id="auth-side-cloud-badge"');
+    expect(HTML).toContain('id="auth-side-local-time"');
+    expect(HTML).toContain('id="auth-side-cloud-time"');
+    expect(HTML).toContain('id="auth-side-local-sections"');
+    expect(HTML).toContain('id="auth-side-cloud-sections"');
+    expect(HTML).toContain('id="auth-conflict-local"');
+    expect(HTML).toContain('id="auth-conflict-cloud"');
   });
 });

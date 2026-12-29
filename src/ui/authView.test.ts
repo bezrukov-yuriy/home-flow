@@ -1,8 +1,16 @@
 import { readFileSync } from 'node:fs';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { SyncStatus } from '../domain/types';
-import { AUTH_BUSY_LABELS, AUTH_MODES, AUTH_SUBMIT_LABELS, createAuthView } from './authView';
+import { AUTH_BUSY_LABELS, AUTH_MODES, AUTH_SUBMIT_LABELS, ONLY_NAMES_SHOWN, createAuthView } from './authView';
 import type { AuthInput, AuthView, AuthViewElements } from './authView';
+
+/** Сужает T | null к T после проверки expect().not.toBeNull(). */
+function notNull<T>(value: T | null): NonNullable<T> {
+  expect(value).not.toBeNull();
+  return value as NonNullable<T>;
+}
+import { describeSyncConflict } from '../domain/cloudSync';
+import type { SyncConflictInfo } from '../domain/cloudSync';
 
 const ALICE = { id: 'user-alice', email: 'alice@example.test' };
 
@@ -11,7 +19,7 @@ function loadPageMarkup(): void {
   // В happy-dom import.meta.url — не файловый адрес, путь берётся от корня проекта.
   const html = readFileSync('plan.html', 'utf8');
   const main = /<main[\s\S]*<\/main>/.exec(html)?.[0] ?? '';
-  const dialog = /<dialog[\s\S]*<\/dialog>/.exec(html)?.[0] ?? '';
+  const dialog = /<dialog id="auth-dialog"[\s\S]*<\/dialog>/.exec(html)?.[0] ?? '';
   document.body.innerHTML = main + dialog;
 }
 
@@ -195,32 +203,33 @@ describe('createAuthView', () => {
     it('signed out, the menu offers «Войти» and «Настроить вкладки»', () => {
       accountButton.click();
 
-      expect(items()).toEqual(['account-menu-signin', 'account-menu-tabs']);
+      expect(items()).toEqual(['account-menu-signin', 'account-menu-tabs', 'account-menu-history']);
       expect(item('account-menu-signin').textContent).toBe('Войти');
     });
 
-    it('signed in, the menu offers «Настроить вкладки» and «Выйти»; a sync error adds «Повторить»', () => {
+    it('signed in, the menu offers «Настроить вкладки», «Версии данных» and «Выйти»; a sync error adds «Повторить»', () => {
       view.setAccount(ALICE);
       accountButton.click();
 
-      expect(items()).toEqual(['account-menu-tabs', 'account-menu-signout']);
+      expect(items()).toEqual(['account-menu-tabs', 'account-menu-history', 'account-menu-signout']);
       expect(item('account-menu-tabs').textContent).toBe('Настроить вкладки');
+      expect(item('account-menu-history').textContent).toBe('Версии данных');
       expect(item('account-menu-signout').textContent).toBe('Выйти');
 
       view.setError('Нет соединения с сервером');
-      expect(items()).toEqual(['account-menu-retry', 'account-menu-tabs', 'account-menu-signout']);
+      expect(items()).toEqual(['account-menu-retry', 'account-menu-tabs', 'account-menu-history', 'account-menu-signout']);
 
       view.setError(null);
-      expect(items()).toEqual(['account-menu-tabs', 'account-menu-signout']);
+      expect(items()).toEqual(['account-menu-tabs', 'account-menu-history', 'account-menu-signout']);
     });
 
     it('an open menu follows the account', () => {
       accountButton.click();
       view.setAccount(ALICE);
-      expect(items()).toEqual(['account-menu-tabs', 'account-menu-signout']);
+      expect(items()).toEqual(['account-menu-tabs', 'account-menu-history', 'account-menu-signout']);
 
       view.setAccount(null);
-      expect(items()).toEqual(['account-menu-signin', 'account-menu-tabs']);
+      expect(items()).toEqual(['account-menu-signin', 'account-menu-tabs', 'account-menu-history']);
     });
 
     it('a click inside the menu keeps it open; a click outside and Esc close it', () => {
@@ -260,13 +269,15 @@ describe('createAuthView', () => {
       expect(view.mode()).toBe('signin');
     });
 
-    it('«Выйти», «Повторить» and «Настроить вкладки» close the menu, report their clicks and open nothing', () => {
+    it('«Выйти», «Повторить», «Настроить вкладки» and «Версии данных» close the menu, report their clicks and open nothing', () => {
       const signOut = vi.fn();
       const retry = vi.fn();
       const configureTabs = vi.fn();
+      const showHistory = vi.fn();
       view.onSignOut(signOut);
       view.onRetry(retry);
       view.onConfigureTabs(configureTabs);
+      view.onShowHistory(showHistory);
       view.setAccount(ALICE);
       view.setError('Ошибка');
 
@@ -285,6 +296,23 @@ describe('createAuthView', () => {
       expect(configureTabs).toHaveBeenCalledTimes(1);
       expect(menu().hidden).toBe(true);
 
+      accountButton.click();
+      item('account-menu-history').click();
+      expect(showHistory).toHaveBeenCalledTimes(1);
+      expect(menu().hidden).toBe(true);
+
+      expect(view.isOpen()).toBe(false);
+    });
+
+    it('«Версии данных» closes the menu, reports the click through onShowHistory, opens nothing', () => {
+      const showHistory = vi.fn();
+      view.onShowHistory(showHistory);
+
+      accountButton.click();
+      item('account-menu-history').click();
+
+      expect(showHistory).toHaveBeenCalledTimes(1);
+      expect(menu().hidden).toBe(true);
       expect(view.isOpen()).toBe(false);
     });
 
@@ -292,9 +320,11 @@ describe('createAuthView', () => {
       const signOut = vi.fn();
       const retry = vi.fn();
       const configureTabs = vi.fn();
+      const showHistory = vi.fn();
       view.onSignOut(signOut)();
       view.onRetry(retry)();
       view.onConfigureTabs(configureTabs)();
+      view.onShowHistory(showHistory)();
       view.setAccount(ALICE);
       view.setError('Ошибка');
       accountButton.click();
@@ -304,10 +334,13 @@ describe('createAuthView', () => {
       item('account-menu-retry').click();
       accountButton.click();
       item('account-menu-tabs').click();
+      accountButton.click();
+      item('account-menu-history').click();
 
       expect(signOut).not.toHaveBeenCalled();
       expect(retry).not.toHaveBeenCalled();
       expect(configureTabs).not.toHaveBeenCalled();
+      expect(showHistory).not.toHaveBeenCalled();
     });
 
     it('a chosen item returns the focus to the account button', () => {
@@ -875,8 +908,32 @@ describe('createAuthView', () => {
   });
 
   describe('askConflict', () => {
+    function makeConflictInfo(localModifiedAt: number | null, cloudUpdatedAt: string | null): SyncConflictInfo {
+      const now = new Date(2026, 11, 22, 12, 0, 0);
+      const local = new Map<string, string>([
+        ['day-schedule', '[{"icon":"🌅","title":"встать","time":"09:00"}]'],
+        ['todo-list', '[{"check":false,"title":"Купить молоко","dateStart":"2026-12-15T09:00:00.000Z","dateEnd":""}]'],
+        ['daily-list', '[]'],
+        ['shopping-list', ''],
+      ]);
+      const cloud = new Map<string, string>([
+        ['day-schedule', '[{"icon":"🚿","title":"душ","time":"08:00"}]'],
+        ['todo-list', '[{"check":false,"title":"Полить цветы","dateStart":"2026-12-15T09:00:00.000Z","dateEnd":""}]'],
+        ['daily-list', '[]'],
+        ['shopping-list', ''],
+      ]);
+      const sections = [
+        { key: 'day-schedule', label: 'Расписание' },
+        { key: 'todo-list', label: 'Задачи' },
+        { key: 'daily-list', label: 'Ежедневные задачи' },
+        { key: 'shopping-list', label: 'Покупки' },
+      ];
+      return describeSyncConflict([], sections, local, cloud, localModifiedAt, cloudUpdatedAt, now);
+    }
+
     it('opens the question with two choices and resolves with the one chosen', async () => {
-      const question = view.askConflict();
+      const info = makeConflictInfo(null, null);
+      const question = view.askConflict(info);
 
       expect(view.mode()).toBe('conflict');
       expect(field('auth-conflict').hidden).toBe(false);
@@ -893,7 +950,8 @@ describe('createAuthView', () => {
     });
 
     it('resolves with the cloud choice', async () => {
-      const question = view.askConflict();
+      const info = makeConflictInfo(null, null);
+      const question = view.askConflict(info);
 
       field('auth-conflict-cloud').click();
 
@@ -901,7 +959,8 @@ describe('createAuthView', () => {
     });
 
     it('a closed window answers null', async () => {
-      const question = view.askConflict();
+      const info = makeConflictInfo(null, null);
+      const question = view.askConflict(info);
 
       dialog.close();
 
@@ -909,7 +968,8 @@ describe('createAuthView', () => {
     });
 
     it('switching the window to another mode answers null', async () => {
-      const question = view.askConflict();
+      const info = makeConflictInfo(null, null);
+      const question = view.askConflict(info);
 
       view.open('signin');
 
@@ -918,8 +978,10 @@ describe('createAuthView', () => {
     });
 
     it('a new question replaces the old one: the old answers null', async () => {
-      const first = view.askConflict();
-      const second = view.askConflict();
+      const firstInfo = makeConflictInfo(null, null);
+      const secondInfo = makeConflictInfo(null, null);
+      const first = view.askConflict(firstInfo);
+      const second = view.askConflict(secondInfo);
 
       await expect(first).resolves.toBeNull();
       field('auth-conflict-cloud').click();
@@ -928,17 +990,181 @@ describe('createAuthView', () => {
 
     it('the question opens over an open window and after a new question the window is open again', async () => {
       view.open('signin');
+      const info = makeConflictInfo(null, null);
 
-      const question = view.askConflict();
+      const question = view.askConflict(info);
       expect(view.isOpen()).toBe(true);
 
       field('auth-conflict-cloud').click();
       await expect(question).resolves.toBe('cloud');
 
-      const again = view.askConflict();
+      const again = view.askConflict(makeConflictInfo(null, null));
       expect(view.isOpen()).toBe(true);
       field('auth-conflict-local').click();
       await expect(again).resolves.toBe('local');
+    });
+
+    it('badge "Свежее" is visible only on the newer side', async () => {
+      const now = new Date(2026, 11, 22, 12, 0, 0);
+      const local = new Map<string, string>([
+        ['day-schedule', '[{"icon":"🌅","title":"встать","time":"09:00"}]'],
+        ['todo-list', '[]'],
+        ['daily-list', '[]'],
+        ['shopping-list', ''],
+      ]);
+      const cloud = new Map<string, string>([
+        ['day-schedule', '[{"icon":"🚿","title":"душ","time":"08:00"}]'],
+        ['todo-list', '[]'],
+        ['daily-list', '[]'],
+        ['shopping-list', ''],
+      ]);
+      const sections = [
+        { key: 'day-schedule', label: 'Расписание' },
+        { key: 'todo-list', label: 'Задачи' },
+        { key: 'daily-list', label: 'Ежедневные задачи' },
+        { key: 'shopping-list', label: 'Покупки' },
+      ];
+
+      // Cloud is newer
+      const infoCloud = describeSyncConflict([], sections, local, cloud, now.getTime() - 120_000, new Date(now.getTime() - 60_000).toISOString(), now);
+      const q1 = view.askConflict(infoCloud);
+      expect(field('auth-side-local-badge').hidden).toBe(true);
+      expect(field('auth-side-cloud-badge').hidden).toBe(false);
+      field('auth-conflict-cloud').click();
+      await q1;
+
+      // Local is newer
+      const infoLocal = describeSyncConflict([], sections, local, cloud, now.getTime() - 60_000, new Date(now.getTime() - 120_000).toISOString(), now);
+      const q2 = view.askConflict(infoLocal);
+      expect(field('auth-side-local-badge').hidden).toBe(false);
+      expect(field('auth-side-cloud-badge').hidden).toBe(true);
+      field('auth-conflict-local').click();
+      await q2;
+
+      // Neither newer
+      const infoNeither = describeSyncConflict([], sections, local, cloud, now.getTime() - 60_000, new Date(now.getTime() - 60_000).toISOString(), now);
+      const q3 = view.askConflict(infoNeither);
+      expect(field('auth-side-local-badge').hidden).toBe(true);
+      expect(field('auth-side-cloud-badge').hidden).toBe(true);
+      dialog.close();
+      await q3;
+    });
+
+    it('primary class follows newer and is absent on both without recommendation', async () => {
+      const now = new Date(2026, 11, 22, 12, 0, 0);
+      const local = new Map<string, string>([['day-schedule', '[]'], ['todo-list', '[]'], ['daily-list', '[]'], ['shopping-list', '']]);
+      const cloud = new Map<string, string>([['day-schedule', '[]'], ['todo-list', '[]'], ['daily-list', '[]'], ['shopping-list', '']]);
+      const sections = [
+        { key: 'day-schedule', label: 'Расписание' },
+        { key: 'todo-list', label: 'Задачи' },
+        { key: 'daily-list', label: 'Ежедневные задачи' },
+        { key: 'shopping-list', label: 'Покупки' },
+      ];
+
+      // Cloud primary
+      const infoCloud = describeSyncConflict([], sections, local, cloud, now.getTime() - 120_000, new Date(now.getTime() - 60_000).toISOString(), now);
+      view.askConflict(infoCloud);
+      expect(field('auth-conflict-cloud').classList.contains('auth-button-primary')).toBe(true);
+      expect(field('auth-conflict-local').classList.contains('auth-button-primary')).toBe(false);
+      dialog.close();
+
+      // Local primary
+      const infoLocal = describeSyncConflict([], sections, local, cloud, now.getTime() - 60_000, new Date(now.getTime() - 120_000).toISOString(), now);
+      view.askConflict(infoLocal);
+      expect(field('auth-conflict-local').classList.contains('auth-button-primary')).toBe(true);
+      expect(field('auth-conflict-cloud').classList.contains('auth-button-primary')).toBe(false);
+      dialog.close();
+
+      // No primary
+      const infoNeither = describeSyncConflict([], sections, local, cloud, now.getTime() - 60_000, new Date(now.getTime() - 60_000).toISOString(), now);
+      view.askConflict(infoNeither);
+      expect(field('auth-conflict-local').classList.contains('auth-button-primary')).toBe(false);
+      expect(field('auth-conflict-cloud').classList.contains('auth-button-primary')).toBe(false);
+      dialog.close();
+    });
+
+    it('time lines show localTime and cloudTime including unknown message', async () => {
+      const now = new Date(2026, 11, 22, 12, 0, 0);
+      const local = new Map<string, string>([['day-schedule', '[]'], ['todo-list', '[]'], ['daily-list', '[]'], ['shopping-list', '']]);
+      const cloud = new Map<string, string>([['day-schedule', '[]'], ['todo-list', '[]'], ['daily-list', '[]'], ['shopping-list', '']]);
+      const sections = [
+        { key: 'day-schedule', label: 'Расписание' },
+        { key: 'todo-list', label: 'Задачи' },
+        { key: 'daily-list', label: 'Ежедневные задачи' },
+        { key: 'shopping-list', label: 'Покупки' },
+      ];
+
+      // Both times known — use offsets that produce different plural forms
+      const infoKnown = describeSyncConflict([], sections, local, cloud, now.getTime() - 366_000, new Date(now.getTime() - 121_000).toISOString(), now);
+      const q1 = view.askConflict(infoKnown);
+      expect(field('auth-side-local-time').hidden).toBe(false);
+      expect(field('auth-side-cloud-time').hidden).toBe(false);
+      // Local is ~6 min ago, cloud is ~2 min ago
+      expect(field('auth-side-local-time').textContent).toContain('минут');
+      expect(field('auth-side-cloud-time').textContent).toContain('минут');
+      field('auth-conflict-cloud').click();
+      await q1;
+
+      // Unknown time
+      const infoUnknown = describeSyncConflict([], sections, local, cloud, null, null, now);
+      const q2 = view.askConflict(infoUnknown);
+      expect(field('auth-side-local-time').textContent).toBe('Время изменения неизвестно');
+      expect(field('auth-side-cloud-time').textContent).toBe('Время изменения неизвестно');
+      dialog.close();
+      await q2;
+    });
+
+    it('section rows show labels, counts, changed flag, note and only-here list capped at 3 names', async () => {
+      const now = new Date(2026, 11, 22, 12, 0, 0);
+      // Create data where some sections differ significantly
+      const localItems = Array.from({ length: 8 }, (_, i) => `item${i + 1}`).join('\n');
+      const cloudItems = Array.from({ length: 5 }, (_, i) => `item${i + 1}`).join('\n') + '\nextra1\nextra2\nextra3\nextra4';
+      const local = new Map<string, string>([['day-schedule', localItems], ['todo-list', '[]'], ['daily-list', '[]'], ['shopping-list', '']]);
+      const cloud = new Map<string, string>([['day-schedule', cloudItems], ['todo-list', '[]'], ['daily-list', '[]'], ['shopping-list', '']]);
+      const sections = [
+        { key: 'day-schedule', label: 'Расписание' },
+        { key: 'todo-list', label: 'Задачи' },
+      ];
+
+      const info = describeSyncConflict([], sections, local, cloud, now.getTime() - 120_000, new Date(now.getTime() - 60_000).toISOString(), now);
+      const q = view.askConflict(info);
+
+      // Check changed section has the classes and note
+      const localSectionRows = field('auth-side-local-sections').querySelectorAll('.auth-side-section');
+      const changedRow = notNull(localSectionRows[0] as HTMLElement | null);
+      expect(changedRow.classList.contains('auth-side-section-changed')).toBe(true);
+      const nameEl = changedRow.querySelector('.auth-side-section-name');
+      expect(nameEl?.textContent).toBe('Расписание');
+      const countEl = changedRow.querySelector('.auth-side-section-count');
+      expect(countEl?.textContent).toBe('8');
+      const noteEl = changedRow.querySelector('.auth-side-section-note');
+      expect(noteEl?.textContent).toBe('отличается');
+      const onlyEl = changedRow.querySelector('.auth-side-only');
+      // Local-only: item6, item7, item8 — exactly 3, no "и ещё"
+      expect(onlyEl?.textContent).toBe('Только здесь: «item6», «item7», «item8»');
+
+      dialog.close();
+      await q;
+    });
+
+    it('open("conflict") without info shows neutral state: times hidden, no badge, no primary, no rows', async () => {
+      view.open('conflict');
+
+      expect(field('auth-conflict').hidden).toBe(false);
+      expect(field('auth-side-local-time').hidden).toBe(true);
+      expect(field('auth-side-cloud-time').hidden).toBe(true);
+      expect(field('auth-side-local-badge').hidden).toBe(true);
+      expect(field('auth-side-cloud-badge').hidden).toBe(true);
+      expect(field('auth-conflict-local').classList.contains('auth-button-primary')).toBe(false);
+      expect(field('auth-conflict-cloud').classList.contains('auth-button-primary')).toBe(false);
+      expect(field('auth-side-local-sections').children.length).toBe(0);
+      expect(field('auth-side-cloud-sections').children.length).toBe(0);
+
+      view.close();
+    });
+
+    it('ONLY_NAMES_SHOWN equals 3', () => {
+      expect(ONLY_NAMES_SHOWN).toBe(3);
     });
   });
 

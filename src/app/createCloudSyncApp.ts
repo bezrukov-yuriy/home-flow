@@ -1,6 +1,7 @@
-import { resolveSyncConflict, SERVER_UNAVAILABLE_MESSAGE, syncErrorMessage } from '../domain/cloudSync';
+import { describeSyncConflict, resolveSyncConflict, SERVER_UNAVAILABLE_MESSAGE, syncErrorMessage } from '../domain/cloudSync';
 import { isServerUnavailable } from '../domain/serviceError';
 import { buildConfigObject, readConfigValues } from '../domain/config';
+import type { ConfigSection } from '../domain/dataOverview';
 import type { AuthEvent, AuthUser, ServiceError, SyncStatus } from '../domain/types';
 import type { AuthService } from '../services/authService';
 import type { Clock } from '../services/clock';
@@ -54,6 +55,10 @@ export interface CloudSyncAppDependencies {
   readonly progress?: SyncProgressView;
   /** Извещение «сервер недоступен»; без него сообщение не показывается. */
   readonly serverNotice?: ServerNoticeView;
+  /** Разделы данных с названиями — ими описывается конфликт; без них названиями служат сами ключи. */
+  readonly sections?: readonly ConfigSection[];
+  /** Момент последнего изменения данных браузера в миллисекундах или null — неизвестен. */
+  readonly localModifiedAt?: () => number | null;
 }
 
 /** Приложение облачной синхронизации. */
@@ -79,6 +84,9 @@ export interface CloudSyncApp {
  * по ключам конфигурации запускает отложенное
  * сохранение всего снимка данных. При выходе данные браузера остаются — приложение продолжает работать
  * с ними без аккаунта.
+ *
+ * При конфликте данные передаются в askConflict с описанием: время изменения каждой стороны,
+ * какая сторона свежее (если известен localModifiedAt), и различия по разделам.
  */
 export function createCloudSyncApp(deps: CloudSyncAppDependencies): CloudSyncApp {
   let started = false;
@@ -219,7 +227,12 @@ export function createCloudSyncApp(deps: CloudSyncAppDependencies): CloudSyncApp
     const cloudValues = cloud === null ? null : cloud.values;
     let action = resolveSyncConflict(deps.keys, local, cloudValues);
     if (action === 'ask') {
-      const choice = await deps.view.askConflict();
+      // Строим описание конфликта: время изменения, какая сторона свежее и что отличается.
+      const sections = deps.sections ?? deps.keys.map((key) => ({ key, label: key }));
+      const cloudVals = cloudValues ?? new Map<string, string>();
+      const info = describeSyncConflict(deps.keys, sections, local, cloudVals,
+        deps.localModifiedAt?.() ?? null, fetched.updatedAt, deps.clock.now());
+      const choice = await deps.view.askConflict(info);
       if (!started || current !== session) {
         return;
       }

@@ -2,12 +2,15 @@ import { describe, expect, it } from 'vitest';
 import type { SyncAction } from './cloudSync';
 import {
   configValuesMatch,
+  describeSyncConflict,
   isConfigEmpty,
   isStoredValueEmpty,
+  parseTimestamp,
   resolveSyncConflict,
   syncErrorMessage,
   syncStatusLabel,
 } from './cloudSync';
+import type { ConfigSection } from './dataOverview';
 import { NOT_API_RESPONSE_MESSAGE } from './serviceError';
 import { NO_NETWORK_MESSAGE } from './serviceError';
 import type { SyncStatus } from './types';
@@ -26,6 +29,11 @@ function local(...pairs: readonly (readonly [string, string | null])[]): Map<str
 function cloud(...pairs: readonly (readonly [string, string])[]): Map<string, string> {
   return new Map(pairs);
 }
+
+const SECTIONS: ConfigSection[] = [
+  { key: 'day-schedule', label: 'Расписание' },
+  { key: 'todo-list', label: 'Задачи' },
+];
 
 describe('isStoredValueEmpty', () => {
   it('empty text, spaces, null and an empty array mean nothing stored', () => {
@@ -137,5 +145,145 @@ describe('syncErrorMessage', () => {
     expect(syncErrorMessage({ code: '42501', message: 'permission denied for table user_configs', network: false })).toBe(
       syncStatusLabel('error'),
     );
+  });
+});
+
+describe('parseTimestamp', () => {
+  it('parses valid ISO string to milliseconds', () => {
+    const result = parseTimestamp('2026-12-15T14:30:00.000Z');
+    expect(result).toBe(Date.parse('2026-12-15T14:30:00.000Z'));
+  });
+
+  it('returns null for null', () => {
+    expect(parseTimestamp(null)).toBeNull();
+  });
+
+  it('returns null for undefined', () => {
+    expect(parseTimestamp(undefined)).toBeNull();
+  });
+
+  it('returns null for empty string', () => {
+    expect(parseTimestamp('')).toBeNull();
+  });
+
+  it('returns null for garbage', () => {
+    expect(parseTimestamp('not a date')).toBeNull();
+    expect(parseTimestamp('abc')).toBeNull();
+  });
+});
+
+describe('describeSyncConflict', () => {
+  function cloudMap(...pairs: readonly (readonly [string, string])[]): Map<string, string> {
+    return new Map(pairs);
+  }
+
+  it('newer = local when local is later by >= 1 min', () => {
+    const now = new Date(2026, 11, 15, 12, 10, 0);
+    const localTs = now.getTime() - 5 * 60_000; // 5 min ago
+    const cloudTs = now.getTime() - 10 * 60_000; // 10 min ago
+
+    const info = describeSyncConflict(
+      KEYS,
+      SECTIONS,
+      local(['day-schedule', SCHEDULE]),
+      cloudMap(['day-schedule', SCHEDULE]),
+      localTs,
+      new Date(cloudTs).toISOString(),
+      now,
+    );
+
+    expect(info.newer).toBe('local');
+    expect(info.localModifiedAt).toBe(localTs);
+    expect(info.cloudModifiedAt).toBe(cloudTs);
+  });
+
+  it('newer = cloud when cloud is later by >= 1 min', () => {
+    const now = new Date(2026, 11, 15, 12, 10, 0);
+    const localTs = now.getTime() - 10 * 60_000;
+    const cloudTs = now.getTime() - 5 * 60_000;
+
+    const info = describeSyncConflict(
+      KEYS,
+      SECTIONS,
+      local(['day-schedule', SCHEDULE]),
+      cloudMap(['day-schedule', SCHEDULE]),
+      localTs,
+      new Date(cloudTs).toISOString(),
+      now,
+    );
+
+    expect(info.newer).toBe('cloud');
+  });
+
+  it('newer = null when either time is unknown', () => {
+    const now = new Date(2026, 11, 15, 12, 10, 0);
+    const localTs = now.getTime() - 5 * 60_000;
+
+    const info1 = describeSyncConflict(KEYS, SECTIONS, local(), cloudMap(), localTs, null, now);
+    expect(info1.newer).toBeNull();
+
+    const info2 = describeSyncConflict(KEYS, SECTIONS, local(), cloudMap(), null, new Date(now.getTime() - 5_000).toISOString(), now);
+    expect(info2.newer).toBeNull();
+  });
+
+  it('newer = null when difference is under a minute', () => {
+    const now = new Date(2026, 11, 15, 12, 10, 0);
+    const localTs = now.getTime() - 30_000;
+    const cloudTs = now.getTime() - 50_000;
+
+    const info = describeSyncConflict(
+      KEYS,
+      SECTIONS,
+      local(),
+      cloudMap(),
+      localTs,
+      new Date(cloudTs).toISOString(),
+      now,
+    );
+
+    expect(info.newer).toBeNull();
+  });
+
+  it('localTime and cloudTime strings include formatAgo', () => {
+    const now = new Date(2026, 11, 15, 12, 10, 0);
+    const localTs = now.getTime() - 5 * 60_000;
+
+    const info = describeSyncConflict(
+      KEYS,
+      SECTIONS,
+      local(),
+      cloudMap(),
+      localTs,
+      null,
+      now,
+    );
+
+    expect(info.localTime).toContain('5 минут назад');
+    expect(info.cloudTime).toBe('Время изменения неизвестно');
+  });
+
+  it('unknown time → "Время изменения неизвестно"', () => {
+    const now = new Date(2026, 11, 15, 12, 10, 0);
+    const info = describeSyncConflict(KEYS, SECTIONS, local(), cloudMap(), null, null, now);
+    expect(info.localTime).toBe('Время изменения неизвестно');
+    expect(info.cloudTime).toBe('Время изменения неизвестно');
+  });
+
+  it('sections come from diffSections when tasks differ', () => {
+    const now = new Date(2026, 11, 15, 12, 10, 0);
+    const info = describeSyncConflict(
+      KEYS,
+      SECTIONS,
+      local(['day-schedule', SCHEDULE], ['todo-list', TODOS]),
+      cloudMap(['day-schedule', OTHER_SCHEDULE], ['todo-list', '[]']),
+      now.getTime(),
+      new Date(now.getTime()).toISOString(),
+      now,
+    );
+
+    expect(info.sections.length).toBe(2);
+    // todo-list differs: local has data, cloud has empty.
+    const section = info.sections[1];
+    expect(section?.changed).toBe(true);
   });
 });

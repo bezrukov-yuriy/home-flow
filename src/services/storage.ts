@@ -107,6 +107,22 @@ export function createHiddenTabsStorage(
   return createTextStorage(key, getStorage);
 }
 
+/** Хранилище истории данных: JSON-текст снимков под одним ключом. */
+export interface HistoryStorage {
+  /** Сохранённый текст или null, если ничего не сохранено или хранилище недоступно. */
+  load(): string | null;
+  /** Возвращает false, если сохранить не удалось. */
+  save(text: string): boolean;
+}
+
+/** Создаёт хранилище истории данных с заданным ключом. */
+export function createHistoryStorage(
+  key: string,
+  getStorage: () => Storage = () => window.localStorage,
+): HistoryStorage {
+  return createTextStorage(key, getStorage);
+}
+
 /** Хранилище текстовых значений по нескольким ключам — для экспорта и импорта конфигурации. */
 export interface KeyValueStorage {
   /**

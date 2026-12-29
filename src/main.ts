@@ -2,6 +2,7 @@ import { createAuthApp } from './app/createAuthApp';
 import { createAppearanceApp } from './app/createAppearanceApp';
 import { createCloudSyncApp } from './app/createCloudSyncApp';
 import { createConfigApp } from './app/createConfigApp';
+import { createHistoryApp } from './app/createHistoryApp';
 import { createScheduleApp } from './app/createScheduleApp';
 import { createShoppingApp } from './app/createShoppingApp';
 import { createTabsApp } from './app/createTabsApp';
@@ -21,11 +22,13 @@ import { createSystemConfirm } from './services/confirm';
 import { createBrowserConfigFile } from './services/configFile';
 import { createHttpCloudConfigService } from './services/cloudConfigService';
 import { REQUEST_TIMEOUT_MS } from './services/http';
+import type { ConfigSection } from './domain/dataOverview';
 import { createBrowserPageLocation } from './services/pageLocation';
 import { createBrowserRecoveryLink } from './services/recoveryLink';
 import { createBrowserServiceWorkerRegistrar } from './services/serviceWorker';
 import {
   createHiddenTabsStorage,
+  createHistoryStorage,
   createKeyValueStorage,
   createScheduleStorage,
   createShoppingStorage,
@@ -38,6 +41,7 @@ import { createTicker } from './services/ticker';
 import { createAuthView } from './ui/authView';
 import { createConfigView } from './ui/configView';
 import { createDayScheduleView } from './ui/dayScheduleView';
+import { createHistoryView } from './ui/historyView';
 import { createShoppingView } from './ui/shoppingView';
 import { createServerNoticeView } from './ui/serverNoticeView';
 import { createSyncProgressView } from './ui/syncProgressView';
@@ -83,6 +87,20 @@ const CONFIG_KEYS: readonly string[] = [SCHEDULE_STORAGE_KEY, TODO_STORAGE_KEY, 
  * браузера: в файл они входят, в облако — нет, данные облака сравниваются и восстанавливаются без них.
  */
 const FILE_KEYS: readonly string[] = [...CONFIG_KEYS, HIDDEN_TABS_STORAGE_KEY];
+
+/**
+ * Разделы данных с названиями: ими описываются версии в окне «Версии данных»
+ * и отличия в вопросе о данных браузера и облака.
+ */
+const CONFIG_SECTIONS: readonly ConfigSection[] = [
+  { key: SCHEDULE_STORAGE_KEY, label: 'Расписание' },
+  { key: TODO_STORAGE_KEY, label: 'Задачи' },
+  { key: DAILY_STORAGE_KEY, label: 'Ежедневные задачи' },
+  { key: SHOPPING_STORAGE_KEY, label: 'Покупки' },
+];
+
+/** Ключ истории данных: JSON со снимками и моментом последнего изменения данных браузера — пять версий для возврата. */
+const HISTORY_STORAGE_KEY = 'data-history';
 
 /** Адрес service worker относительно страницы: кэширует оболочку приложения для работы без сети. */
 const SERVICE_WORKER_URL = 'sw.js';
@@ -149,6 +167,32 @@ const toastView = createToastView(getRequiredElement('toasts', HTMLElement), { t
 
 /** Отмена последнего разрушающего действия в задачах и покупках — тостом с кнопкой «Отменить». */
 const undo = createUndo(toastView, { ticker: createTicker() });
+
+/** Хранилище по нескольким ключам — общее для истории данных, конфигурации и облачной синхронизации. */
+const keyValueStorage = createKeyValueStorage(getStorage);
+
+/**
+ * Версии данных — локальная история: пять снимков (10 минут, 1 час, 6 часов, 1 день и 3 дня назад),
+ * к которым расписание, задачи и покупки можно вернуть из меню аккаунта («Версии данных»).
+ * Приложение берёт снимок после каждой записи в хранилище и запускается раньше приложений вкладок,
+ * чтобы заметить их первые записи. Только в браузере с поддержкой <dialog>: без окна история не ведётся.
+ */
+const historyDialog = document.getElementById('history-dialog');
+const historyApp =
+  historyDialog instanceof HTMLDialogElement
+    ? createHistoryApp({
+        keys: CONFIG_KEYS,
+        storage: keyValueStorage,
+        changes: storageChanges,
+        history: createHistoryStorage(HISTORY_STORAGE_KEY, getStorage),
+        clock: systemClock,
+        ticker: createTicker(),
+        view: createHistoryView({ dialog: historyDialog }, { sections: CONFIG_SECTIONS }),
+        onRestored: restartTabApps,
+        undo,
+      })
+    : null;
+historyApp?.start();
 
 const scheduleApp = createScheduleApp({
   input: getRequiredElement('input', HTMLTextAreaElement),
@@ -300,6 +344,7 @@ tabsSettingsApp?.start();
  * Так данные, записанные в хранилище поверх приложений, — загруженная конфигурация из файла
  * или из облака (app/createCloudSyncApp.ts) — появляются во всех вкладках сразу,
  * не покидая текущей.
+ * Его же вызывает приложение истории данных при восстановлении версии.
  */
 function restartTabApps(): void {
   // Скрытые вкладки входят в файл конфигурации: переключатель перечитывает их из хранилища.
@@ -313,9 +358,6 @@ function restartTabApps(): void {
   shoppingApp.stop();
   shoppingApp.start();
 }
-
-/** Хранилище по нескольким ключам — общее для конфигурации и облачной синхронизации. */
-const keyValueStorage = createKeyValueStorage(getStorage);
 
 createConfigApp({
   saveButton: getRequiredElement('config-save', HTMLButtonElement),
@@ -398,6 +440,8 @@ function startAccountApps(): void {
     progress: syncProgress,
     serverNotice,
     onApplied: restartTabApps,
+    sections: CONFIG_SECTIONS,
+    localModifiedAt: () => historyApp?.lastModifiedAt() ?? null,
   });
   createAuthApp({
     auth: authService,
@@ -407,6 +451,8 @@ function startAccountApps(): void {
     retry: () => cloudSyncApp.retry(),
     // Пункт меню «Настроить вкладки» открывает окно настройки вкладок.
     configureTabs: () => tabsSettingsApp?.open(),
+    // Пункт меню «Версии данных» открывает окно версий данных.
+    showHistory: () => historyApp?.open(),
   }).start();
   cloudSyncApp.start();
 }

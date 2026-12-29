@@ -3,6 +3,9 @@
  * Чистая логика без DOM, хранилища и сети.
  */
 import { configValuesEqual, EMPTY_STORED_TEXT } from './config';
+import { diffSections } from './dataOverview';
+import type { ConfigSection, SectionDifference } from './dataOverview';
+import { formatAgo } from './format';
 import { NOT_API_RESPONSE_MESSAGE, serviceErrorMessage } from './serviceError';
 import { NOT_API_RESPONSE_CODE } from './types';
 import type { ServiceError, SyncStatus } from './types';
@@ -112,3 +115,74 @@ export function syncErrorMessage(error: ServiceError): string {
 /** Извещение «база данных недоступна»: при открытии страницы без сервера и при неудачном сохранении. */
 export const SERVER_UNAVAILABLE_MESSAGE =
   'База данных недоступна: сервер не отвечает. Изменения сохранены в браузере и будут синхронизированы позже.';
+
+/** Разница меньше минуты: данные изменены «почти одновременно» — более свежая сторона не выделяется. */
+export const SYNC_SAME_TIME_MS = 60_000;
+
+/** Что показать о конфликте: когда изменены данные браузера и облака, какая сторона свежее и что именно отличается. */
+export interface SyncConflictInfo {
+  /** Когда данные браузера изменены в последний раз (мс) или null — неизвестно. */
+  readonly localModifiedAt: number | null;
+  /** Когда облачная конфигурация сохранена на сервере в последний раз (мс) или null — неизвестно. */
+  readonly cloudModifiedAt: number | null;
+  /** Сторона, изменённая позже: 'local' или 'cloud'; null — время неизвестно или изменились почти одновременно. */
+  readonly newer: 'local' | 'cloud' | null;
+  /** Готовая строка о времени изменения данных браузера: «Изменены 5 минут назад» или «Время изменения неизвестно». */
+  readonly localTime: string;
+  /** То же для облака. */
+  readonly cloudTime: string;
+  /** Отличия по разделам — в порядке sections. */
+  readonly sections: readonly SectionDifference[];
+}
+
+/** ISO-строка сервера → миллисекунды или null (пусто, не строка, не дата). */
+export function parseTimestamp(text: string | null | undefined): number | null {
+  if (!text || typeof text !== 'string') {
+    return null;
+  }
+  const ts = Date.parse(text);
+  return Number.isFinite(ts) ? ts : null;
+}
+
+/**
+ * Формирует описание конфликта синхронизации: время изменения каждой стороны,
+ * какая сторона свежее, и различия по разделам.
+ */
+export function describeSyncConflict(
+  _keys: readonly string[],
+  sections: readonly ConfigSection[],
+  local: ReadonlyMap<string, string | null>,
+  cloud: ReadonlyMap<string, string>,
+  localModifiedAt: number | null,
+  cloudUpdatedAt: string | null,
+  now: Date,
+): SyncConflictInfo {
+  const cloudModifiedAt = parseTimestamp(cloudUpdatedAt);
+
+  let newer: 'local' | 'cloud' | null = null;
+  if (localModifiedAt !== null && cloudModifiedAt !== null) {
+    const diff = Math.abs(localModifiedAt - cloudModifiedAt);
+    if (diff >= SYNC_SAME_TIME_MS) {
+      newer = localModifiedAt > cloudModifiedAt ? 'local' : 'cloud';
+    }
+  }
+
+  const localTime = localModifiedAt === null
+    ? 'Время изменения неизвестно'
+    : `Изменены ${formatAgo(now, new Date(localModifiedAt))}`;
+
+  const cloudTime = cloudModifiedAt === null
+    ? 'Время изменения неизвестно'
+    : `Изменены ${formatAgo(now, new Date(cloudModifiedAt))}`;
+
+  const sectionDiffs = diffSections(sections, local, cloud);
+
+  return {
+    localModifiedAt,
+    cloudModifiedAt,
+    newer,
+    localTime,
+    cloudTime,
+    sections: sectionDiffs,
+  };
+}

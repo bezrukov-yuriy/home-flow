@@ -1,3 +1,4 @@
+import type { SyncConflictInfo } from '../domain/cloudSync';
 import type { AuthUser, SyncStatus } from '../domain/types';
 
 /** Выбор пользователя при расхождении данных браузера и облака. */
@@ -19,8 +20,9 @@ export interface CloudSyncView {
   /** Показывает пояснение к ошибке; null прячет пояснение. */
   setError(message: string | null): void;
   /**
-   * Спрашивает, что делать, когда данные браузера и облака различаются. Промис разрешается выбором
-   * пользователя или null, если он закрыл вопрос, не выбрав.
+   * Спрашивает, что делать, когда данные браузера и облака различаются. info описывает обе стороны —
+   * когда изменены, какая свежее и что отличается. Промис разрешается выбором пользователя или null,
+   * если он закрыл вопрос, не выбрав.
    */
-  askConflict(): Promise<SyncChoice | null>;
+  askConflict(info: SyncConflictInfo): Promise<SyncChoice | null>;
 }

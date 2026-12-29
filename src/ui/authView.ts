@@ -3,7 +3,7 @@
  * окно (вход, регистрация, восстановление пароля, новый пароль и его сохранение, вопрос о данных).
  *
  * Кнопка аккаунта открывает меню — всплывающий блок с действиями: «Войти» (без входа),
- * «Повторить» (при ошибке синхронизации), «Настроить вкладки» и «Выйти» (после входа).
+ * «Повторить» (при ошибке синхронизации), «Настроить вкладки», «Версии данных» и «Выйти» (после входа).
  * Нажатие на значок индикатора открывает всплывающий блок с полным текстом статуса.
  *
  * Представление только показывает и сообщает о действиях пользователя; запросы к аккаунту
@@ -11,6 +11,8 @@
  * DOM строится только через createElement и textContent.
  */
 import { syncStatusLabel } from '../domain/cloudSync';
+import type { SyncConflictInfo } from '../domain/cloudSync';
+import type { SectionDifference } from '../domain/dataOverview';
 import type { AuthUser, SyncStatus } from '../domain/types';
 import type { CloudSyncView, SyncChoice } from './cloudSyncView';
 import { createIcon } from './icons';
@@ -123,7 +125,7 @@ export const AUTH_MODES: Readonly<Record<AuthMode, AuthModeSpec>> = {
   },
   conflict: {
     title: 'Данные различаются',
-    intro: 'Данные в браузере и в облаке не совпадают. Что оставить?',
+    intro: 'Данные в браузере и в облаке не совпадают. Сверьте версии и выберите, какую оставить.',
     form: null,
     email: false,
     password: null,
@@ -139,6 +141,9 @@ const STATUS_ICONS: Readonly<Record<SyncStatus, IconName>> = {
   error: 'triangle-exclamation-point',
   offline: 'triangle-exclamation-point',
 };
+
+/** Максимальное число имён записей в «Только здесь»: при большем числе добавляется «и ещё N». */
+export const ONLY_NAMES_SHOWN = 3;
 
 /** Элементы представления — корни из разметки страницы; прочие находятся по id внутри них. */
 export interface AuthViewElements {
@@ -168,6 +173,8 @@ export interface AuthView extends CloudSyncView {
   setFormMessage(message: AuthMessage | null): void;
   /** В меню выбрано «Настроить вкладки»; возвращает функцию отписки. */
   onConfigureTabs(listener: () => void): () => void;
+  /** В меню выбрано «Версии данных»; возвращает функцию отписки. */
+  onShowHistory(listener: () => void): () => void;
   /** Отправлена форма; возвращает функцию отписки. */
   onSubmit(listener: (input: AuthInput) => void): () => void;
   /** В меню выбрано «Выйти»; возвращает функцию отписки. */
@@ -192,6 +199,7 @@ export function createAuthView(elements: AuthViewElements): AuthView {
   const menuSignin = required(accountMenu, '#account-menu-signin', HTMLButtonElement);
   const menuRetry = required(accountMenu, '#account-menu-retry', HTMLButtonElement);
   const menuTabs = required(accountMenu, '#account-menu-tabs', HTMLButtonElement);
+  const menuHistory = required(accountMenu, '#account-menu-history', HTMLButtonElement);
   const menuSignout = required(accountMenu, '#account-menu-signout', HTMLButtonElement);
   const statusToggle = required(accountStatus, '#account-status-toggle', HTMLButtonElement);
   const statusIcon = required(accountStatus, '#account-status-icon', HTMLElement);
@@ -218,12 +226,21 @@ export function createAuthView(elements: AuthViewElements): AuthView {
   const closeButton = required(dialog, '#auth-close', HTMLButtonElement);
   const doc = dialog.ownerDocument;
 
+  // Элементы конфликта
+  const sideLocalBadge = required(dialog, '#auth-side-local-badge', HTMLElement);
+  const sideLocalTime = required(dialog, '#auth-side-local-time', HTMLElement);
+  const sideLocalSections = required(dialog, '#auth-side-local-sections', HTMLElement);
+  const sideCloudBadge = required(dialog, '#auth-side-cloud-badge', HTMLElement);
+  const sideCloudTime = required(dialog, '#auth-side-cloud-time', HTMLElement);
+  const sideCloudSections = required(dialog, '#auth-side-cloud-sections', HTMLElement);
+
   let user: AuthUser | null = null;
   let status: SyncStatus = 'idle';
   let syncError: string | null = null;
   let mode: AuthMode = 'signin';
   let busy = false;
   let pendingConflict: ((choice: SyncChoice | null) => void) | null = null;
+  let conflictInfo: SyncConflictInfo | null = null;
 
   // Кнопка аккаунта открывает и закрывает меню; клик мимо меню и Esc закрывают его.
   const menu = createPopup({ anchor: accountButton, popup: accountMenu });
@@ -232,6 +249,7 @@ export function createAuthView(elements: AuthViewElements): AuthView {
   const statusPopup = createPopup({ anchor: statusToggle, popup: statusPopupText }, { canOpen: () => user !== null });
 
   const configureTabsListeners = new Set<() => void>();
+  const showHistoryListeners = new Set<() => void>();
   const submitListeners = new Set<(input: AuthInput) => void>();
   const signOutListeners = new Set<() => void>();
   const retryListeners = new Set<() => void>();
@@ -333,6 +351,71 @@ export function createAuthView(elements: AuthViewElements): AuthView {
     accountButton.title = `Аккаунт: ${user.email}`;
   }
 
+  /**
+   * Строит строку раздела в списке конфликтов: название, число записей этой стороны,
+   * пометка об отличии и список «Только здесь».
+   */
+  function buildSectionRow(diff: SectionDifference, isLocal: boolean): HTMLLIElement {
+    const li = document.createElement('li');
+    li.className = 'auth-side-section' + (diff.changed ? ' auth-side-section-changed' : '');
+
+    const name = document.createElement('span');
+    name.className = 'auth-side-section-name';
+    name.textContent = diff.label;
+    li.append(name);
+
+    const count = document.createElement('span');
+    count.className = 'auth-side-section-count';
+    count.textContent = isLocal ? String(diff.localCount) : String(diff.cloudCount);
+    li.append(count);
+
+    if (diff.changed) {
+      const note = document.createElement('span');
+      note.className = 'auth-side-section-note';
+      note.textContent = 'отличается';
+      li.append(note);
+
+      const onlyList = isLocal ? diff.localOnly : diff.cloudOnly;
+      if (onlyList.length > 0) {
+        const only = document.createElement('span');
+        only.className = 'auth-side-only';
+        const shown = onlyList.slice(0, ONLY_NAMES_SHOWN);
+        const quoted = shown.map((name) => `«${name}»`).join(', ');
+        only.textContent =
+          onlyList.length > ONLY_NAMES_SHOWN
+            ? `Только здесь: ${quoted} и ещё ${onlyList.length - ONLY_NAMES_SHOWN}`
+            : `Только здесь: ${quoted}`;
+        li.append(only);
+      }
+    }
+
+    return li;
+  }
+
+  /** Отрисовывает информацию о конфликте в окне: время изменения, свежая сторона, отличия по разделам. */
+  function renderConflict(info: SyncConflictInfo): void {
+    sideLocalTime.textContent = info.localTime;
+    sideLocalTime.hidden = false;
+    sideCloudTime.textContent = info.cloudTime;
+    sideCloudTime.hidden = false;
+
+    // Бейдж «Свежее»
+    sideLocalBadge.hidden = info.newer !== 'local';
+    sideCloudBadge.hidden = info.newer !== 'cloud';
+
+    // Основная кнопка
+    conflictLocal.classList.toggle('auth-button-primary', info.newer === 'local');
+    conflictCloud.classList.toggle('auth-button-primary', info.newer === 'cloud');
+
+    // Списки разделов
+    sideLocalSections.replaceChildren();
+    sideCloudSections.replaceChildren();
+    for (const diff of info.sections) {
+      sideLocalSections.append(buildSectionRow(diff, true));
+      sideCloudSections.append(buildSectionRow(diff, false));
+    }
+  }
+
   /** Показывает режим окна: заголовок, поля, кнопку, ссылки. */
   function renderMode(next: AuthMode): void {
     mode = next;
@@ -424,6 +507,10 @@ export function createAuthView(elements: AuthViewElements): AuthView {
     }
     const wasOpen = dialog.open;
     renderMode(next);
+    // Если конфликтный режим открыт с информацией — отрисовать её.
+    if (next === 'conflict' && conflictInfo !== null) {
+      renderConflict(conflictInfo);
+    }
     if (!wasOpen) {
       if (typeof dialog.showModal === 'function') {
         dialog.showModal();
@@ -460,6 +547,13 @@ export function createAuthView(elements: AuthViewElements): AuthView {
   menuTabs.addEventListener('click', () => {
     chooseMenuItem(() => {
       for (const listener of configureTabsListeners) {
+        listener();
+      }
+    });
+  });
+  menuHistory.addEventListener('click', () => {
+    chooseMenuItem(() => {
+      for (const listener of showHistoryListeners) {
         listener();
       }
     });
@@ -544,7 +638,8 @@ export function createAuthView(elements: AuthViewElements): AuthView {
       syncError = message;
       renderStatus();
     },
-    askConflict() {
+    askConflict(info: SyncConflictInfo) {
+      conflictInfo = info;
       // Прежний вопрос, если он ещё ждёт, снимается: задать можно только один.
       resolveConflict(null);
       return new Promise<SyncChoice | null>((resolve) => {
@@ -557,6 +652,12 @@ export function createAuthView(elements: AuthViewElements): AuthView {
       configureTabsListeners.add(listener);
       return () => {
         configureTabsListeners.delete(listener);
+      };
+    },
+    onShowHistory(listener) {
+      showHistoryListeners.add(listener);
+      return () => {
+        showHistoryListeners.delete(listener);
       };
     },
     onSubmit(listener) {

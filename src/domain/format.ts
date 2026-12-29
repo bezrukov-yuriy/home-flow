@@ -24,3 +24,94 @@ export function msUntilNextDay(now: Date, graceMs = 100): number {
   const midnight = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1);
   return midnight.getTime() - now.getTime() + graceMs;
 }
+
+/** Названия месяцев в родительном падеже для formatMoment. */
+const MONTH_GENITIVE = [
+  'января', 'февраля', 'марта', 'апреля', 'мая', 'июня',
+  'июля', 'августа', 'сентября', 'октября', 'ноября', 'декабря',
+];
+
+/**
+ * Слово во множественном числе по числу:
+ * plural(1, 'минута', 'минуты', 'минут') → 'минута',
+ * plural(3, …) → 'минуты', plural(11, …) → 'минут'.
+ */
+export function plural(n: number, one: string, few: string, many: string): string {
+  const mod10 = n % 10;
+  const mod100 = n % 100;
+  if (mod10 === 1 && mod100 !== 11) {
+    return one;
+  }
+  if (mod10 >= 2 && mod10 <= 4 && (mod100 < 12 || mod100 > 14)) {
+    return few;
+  }
+  return many;
+}
+
+/**
+ * Момент времени для показа рядом с «сегодня/вчера»:
+ * «сегодня, 14:05», «вчера, 21:10», «29 декабря, 14:05», «29 декабря 2025».
+ */
+export function formatMoment(now: Date, at: Date): string {
+  const nowDate = now.getDate();
+  const nowMonth = now.getMonth();
+  const nowYear = now.getFullYear();
+
+  const atDate = at.getDate();
+  const atMonth = at.getMonth();
+  const atYear = at.getFullYear();
+
+  const hh = String(at.getHours()).padStart(2, '0');
+  const mm = String(at.getMinutes()).padStart(2, '0');
+  const timeStr = `${hh}:${mm}`;
+
+  // Проверяем, является ли at вчерашним днём по календарю.
+  const yesterday = new Date(nowYear, nowMonth, nowDate - 1);
+  const isYesterday = atYear === yesterday.getFullYear() &&
+    atMonth === yesterday.getMonth() &&
+    atDate === yesterday.getDate();
+
+  if (atYear === nowYear && atMonth === nowMonth && atDate === nowDate) {
+    return `сегодня, ${timeStr}`;
+  }
+
+  if (isYesterday) {
+    return `вчера, ${timeStr}`;
+  }
+
+  if (atYear === nowYear) {
+    return `${atDate} ${MONTH_GENITIVE[atMonth]}, ${timeStr}`;
+  }
+
+  return `${atDate} ${MONTH_GENITIVE[atMonth]} ${atYear}`;
+}
+
+/**
+ * Сколько прошло от at до now: «только что», «5 минут назад», «2 часа назад», «3 дня назад»;
+ * дольше недели — formatMoment.
+ */
+export function formatAgo(now: Date, at: Date): string {
+  const diff = now.getTime() - at.getTime();
+
+  if (diff < 60_000) {
+    // Включая отрицательную разницу (at в будущем).
+    return 'только что';
+  }
+
+  if (diff < 3_600_000) {
+    const minutes = Math.floor(diff / 60_000);
+    return `${minutes} ${plural(minutes, 'минуту', 'минуты', 'минут')} назад`;
+  }
+
+  if (diff < 86_400_000) {
+    const hours = Math.floor(diff / 3_600_000);
+    return `${hours} ${plural(hours, 'час', 'часа', 'часов')} назад`;
+  }
+
+  if (diff < 7 * 86_400_000) {
+    const days = Math.floor(diff / 86_400_000);
+    return `${days} ${plural(days, 'день', 'дня', 'дней')} назад`;
+  }
+
+  return formatMoment(now, at);
+}

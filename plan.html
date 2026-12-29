@@ -108,6 +108,7 @@
             <button id="account-menu-signin" class="account-menu-button" type="button">Войти</button>
             <button id="account-menu-retry" class="account-menu-button" type="button" hidden>Повторить</button>
             <button id="account-menu-tabs" class="account-menu-button" type="button">Настроить вкладки</button>
+            <button id="account-menu-history" class="account-menu-button" type="button">Версии данных</button>
             <button id="account-menu-signout" class="account-menu-button" type="button" hidden>Выйти</button>
           </div>
 
@@ -325,13 +326,27 @@
         </form>
 
         <div id="auth-conflict" class="auth-conflict" hidden>
-          <div class="auth-choice">
-            <button id="auth-conflict-cloud" class="auth-button" type="button">Загрузить данные из облака</button>
-            <p class="auth-hint">Расписание, задачи и покупки этого браузера будут заменены облачными.</p>
-          </div>
-          <div class="auth-choice">
-            <button id="auth-conflict-local" class="auth-button" type="button">Сохранить данные браузера в облако</button>
-            <p class="auth-hint">Облачные данные будут заменены теми, что сейчас в этом браузере.</p>
+          <div class="auth-sides">
+            <section id="auth-side-local" class="auth-side" aria-labelledby="auth-side-local-title">
+              <div class="auth-side-heading">
+                <h3 id="auth-side-local-title" class="auth-side-title">В браузере</h3>
+                <span id="auth-side-local-badge" class="auth-side-badge" hidden>Свежее</span>
+              </div>
+              <p id="auth-side-local-time" class="auth-side-time" hidden></p>
+              <ul id="auth-side-local-sections" class="auth-side-sections" aria-label="Что в этой версии"></ul>
+              <button id="auth-conflict-local" class="auth-button" type="button">Сохранить данные браузера в облако</button>
+              <p class="auth-hint">Облачные данные будут заменены теми, что сейчас в этом браузере.</p>
+            </section>
+            <section id="auth-side-cloud" class="auth-side" aria-labelledby="auth-side-cloud-title">
+              <div class="auth-side-heading">
+                <h3 id="auth-side-cloud-title" class="auth-side-title">В облаке</h3>
+                <span id="auth-side-cloud-badge" class="auth-side-badge" hidden>Свежее</span>
+              </div>
+              <p id="auth-side-cloud-time" class="auth-side-time" hidden></p>
+              <ul id="auth-side-cloud-sections" class="auth-side-sections" aria-label="Что в этой версии"></ul>
+              <button id="auth-conflict-cloud" class="auth-button" type="button">Загрузить данные из облака</button>
+              <p class="auth-hint">Расписание, задачи и покупки этого браузера будут заменены облачными.</p>
+            </section>
           </div>
           <p class="auth-hint">
             Если закрыть окно, ничего не изменится: данные браузера останутся на месте и сохранятся в облако при
@@ -361,6 +376,23 @@
         <ul id="tabs-settings" class="tabs-settings"></ul>
 
         <button id="tabs-close" class="auth-close" type="button" aria-label="Закрыть">
+          <i data-lucide="x" aria-hidden="true"></i>
+        </button>
+      </div>
+    </dialog>
+
+    <!-- Версии данных: пять снимков — 10 минут, 1 час, 6 часов, 1 день и 3 дня назад; пункт меню аккаунта -->
+    <dialog id="history-dialog" class="auth-dialog history-dialog" aria-labelledby="history-title">
+      <div class="auth-dialog-body">
+        <h2 id="history-title" class="auth-title">Версии данных</h2>
+        <p class="auth-intro">
+          Расписание, задачи и покупки можно вернуть к тому виду, какой у них был раньше. Отменить возврат можно
+          в течение нескольких секунд после него.
+        </p>
+
+        <ul id="history-list" class="history-list"></ul>
+
+        <button id="history-close" class="auth-close" type="button" aria-label="Закрыть">
           <i data-lucide="x" aria-hidden="true"></i>
         </button>
       </div>

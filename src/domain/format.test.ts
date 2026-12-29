@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { formatRemaining, msUntilNextDay, msUntilNextMinute } from './format';
+import { formatAgo, formatMoment, formatRemaining, msUntilNextDay, msUntilNextMinute, plural } from './format';
 
 describe('formatRemaining', () => {
   it('returns "сейчас" for values below one minute', () => {
@@ -47,5 +47,166 @@ describe('msUntilNextDay', () => {
   it('crosses the end of a month and the end of a year', () => {
     expect(msUntilNextDay(new Date(2026, 11, 31, 23, 0, 0, 0), 0)).toBe(3_600_000);
     expect(msUntilNextDay(new Date(2026, 1, 28, 23, 0, 0, 0), 0)).toBe(3_600_000);
+  });
+});
+
+describe('plural', () => {
+  it('handles Russian pluralization for minutes', () => {
+    expect(plural(1, 'минута', 'минуты', 'минут')).toBe('минута');
+    expect(plural(2, 'минута', 'минуты', 'минут')).toBe('минуты');
+    expect(plural(5, 'минута', 'минуты', 'минут')).toBe('минут');
+    expect(plural(11, 'минута', 'минуты', 'минут')).toBe('минут');
+    expect(plural(14, 'минута', 'минуты', 'минут')).toBe('минут');
+    expect(plural(21, 'минута', 'минуты', 'минут')).toBe('минута');
+    expect(plural(22, 'минута', 'минуты', 'минут')).toBe('минуты');
+    expect(plural(25, 'минута', 'минуты', 'минут')).toBe('минут');
+    expect(plural(101, 'минута', 'минуты', 'минут')).toBe('минута');
+    expect(plural(111, 'минута', 'минуты', 'минут')).toBe('минут');
+  });
+
+  it('handles hours pluralization', () => {
+    expect(plural(1, 'час', 'часа', 'часов')).toBe('час');
+    expect(plural(2, 'час', 'часа', 'часов')).toBe('часа');
+    expect(plural(5, 'час', 'часа', 'часов')).toBe('часов');
+    expect(plural(21, 'час', 'часа', 'часов')).toBe('час');
+  });
+
+  it('handles days pluralization', () => {
+    expect(plural(1, 'день', 'дня', 'дней')).toBe('день');
+    expect(plural(2, 'день', 'дня', 'дней')).toBe('дня');
+    expect(plural(5, 'день', 'дня', 'дней')).toBe('дней');
+    expect(plural(21, 'день', 'дня', 'дней')).toBe('день');
+  });
+});
+
+describe('formatMoment', () => {
+  it('same day → "сегодня, ЧЧ:ММ"', () => {
+    const now = new Date(2026, 11, 15, 14, 30, 0);
+    const at = new Date(2026, 11, 15, 9, 5);
+    expect(formatMoment(now, at)).toBe('сегодня, 09:05');
+  });
+
+  it('yesterday → "вчера, ЧЧ:ММ"', () => {
+    const now = new Date(2026, 11, 15, 3, 0, 0);
+    const at = new Date(2026, 11, 14, 22, 30);
+    expect(formatMoment(now, at)).toBe('вчера, 22:30');
+  });
+
+  it('crosses year boundary: now Jan 1, at Dec 31 of previous year → yesterday', () => {
+    const now = new Date(2027, 0, 1, 3, 0, 0);
+    const at = new Date(2026, 11, 31, 22, 0);
+    expect(formatMoment(now, at)).toBe('вчера, 22:00');
+  });
+
+  it('earlier this year → "day MONTH, ЧЧ:ММ"', () => {
+    const now = new Date(2026, 11, 15, 14, 0, 0);
+    const at = new Date(2026, 11, 5, 10, 30);
+    expect(formatMoment(now, at)).toBe('5 декабря, 10:30');
+  });
+
+  it('different year → "day MONTH YEAR"', () => {
+    const now = new Date(2026, 11, 15, 14, 0, 0);
+    const at = new Date(2025, 6, 20, 8, 15);
+    expect(formatMoment(now, at)).toBe('20 июля 2025');
+  });
+
+  it('future at is handled by calendar rules', () => {
+    const now = new Date(2026, 11, 15, 14, 0, 0);
+    const tomorrow = new Date(2026, 11, 16, 9, 0);
+    // tomorrow is not yesterday relative to now, but is next day — formatMoment uses calendar diff
+    // tomorrow's date vs now's date: atDate=16, nowDate=15 → not yesterday (yesterday=14)
+    // same month/year → "16 декабря, 09:00"
+    expect(formatMoment(now, tomorrow)).toBe('16 декабря, 09:00');
+  });
+});
+
+describe('formatAgo', () => {
+  it('0 seconds → "только что"', () => {
+    const now = new Date(2026, 11, 15, 12, 0, 0);
+    expect(formatAgo(now, now)).toBe('только что');
+  });
+
+  it('59 seconds → "только что"', () => {
+    const now = new Date(2026, 11, 15, 12, 0, 59);
+    const at = new Date(2026, 11, 15, 12, 0, 0);
+    expect(formatAgo(now, at)).toBe('только что');
+  });
+
+  it('60 seconds → "1 минуту назад"', () => {
+    const now = new Date(2026, 11, 15, 12, 1, 0);
+    const at = new Date(2026, 11, 15, 12, 0, 0);
+    expect(formatAgo(now, at)).toBe('1 минуту назад');
+  });
+
+  it('61 seconds → "1 минуту назад" (floor)', () => {
+    const now = new Date(2026, 11, 15, 12, 1, 1);
+    const at = new Date(2026, 11, 15, 12, 0, 0);
+    expect(formatAgo(now, at)).toBe('1 минуту назад');
+  });
+
+  it('5 minutes → "5 минут назад"', () => {
+    const now = new Date(2026, 11, 15, 12, 5, 0);
+    const at = new Date(2026, 11, 15, 12, 0, 0);
+    expect(formatAgo(now, at)).toBe('5 минут назад');
+  });
+
+  it('21 minutes → "21 минуту назад"', () => {
+    const now = new Date(2026, 11, 15, 13, 21, 0);
+    const at = new Date(2026, 11, 15, 13, 0, 0);
+    expect(formatAgo(now, at)).toBe('21 минуту назад');
+  });
+
+  it('59 minutes 59 seconds → "59 минут назад"', () => {
+    const now = new Date(2026, 11, 15, 13, 59, 59);
+    const at = new Date(2026, 11, 15, 13, 0, 0);
+    expect(formatAgo(now, at)).toBe('59 минут назад');
+  });
+
+  it('1 hour → "1 час назад"', () => {
+    const now = new Date(2026, 11, 15, 13, 0, 0);
+    const at = new Date(2026, 11, 15, 12, 0, 0);
+    expect(formatAgo(now, at)).toBe('1 час назад');
+  });
+
+  it('2 hours → "2 часа назад"', () => {
+    const now = new Date(2026, 11, 15, 14, 0, 0);
+    const at = new Date(2026, 11, 15, 12, 0, 0);
+    expect(formatAgo(now, at)).toBe('2 часа назад');
+  });
+
+  it('21 hours → "21 час назад"', () => {
+    const now = new Date(2026, 11, 16, 9, 0, 0);
+    const at = new Date(2026, 11, 15, 12, 0, 0);
+    expect(formatAgo(now, at)).toBe('21 час назад');
+  });
+
+  it('1 day → "1 день назад"', () => {
+    const now = new Date(2026, 11, 16, 12, 0, 0);
+    const at = new Date(2026, 11, 15, 12, 0, 0);
+    expect(formatAgo(now, at)).toBe('1 день назад');
+  });
+
+  it('3 days → "3 дня назад"', () => {
+    const now = new Date(2026, 11, 18, 12, 0, 0);
+    const at = new Date(2026, 11, 15, 12, 0, 0);
+    expect(formatAgo(now, at)).toBe('3 дня назад');
+  });
+
+  it('7 days − 1 second → "6 дней назад"', () => {
+    const now = new Date(2026, 11, 22, 11, 59, 59);
+    const at = new Date(2026, 11, 15, 12, 0, 0);
+    expect(formatAgo(now, at)).toBe('6 дней назад');
+  });
+
+  it('7 days → formatMoment', () => {
+    const now = new Date(2026, 11, 22, 12, 0, 0);
+    const at = new Date(2026, 11, 15, 12, 0, 0);
+    expect(formatAgo(now, at)).toBe(formatMoment(now, at));
+  });
+
+  it('negative diff (at in future) → "только что"', () => {
+    const now = new Date(2026, 11, 15, 12, 0, 0);
+    const future = new Date(2026, 11, 15, 12, 0, 30);
+    expect(formatAgo(now, future)).toBe('только что');
   });
 });

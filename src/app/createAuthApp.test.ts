@@ -90,6 +90,7 @@ describe('createAuthApp', () => {
   let view: AuthView;
   let retry: Mock<() => void>;
   let configureTabs: Mock<() => void>;
+  let showHistory: Mock<() => void>;
   let app: AuthApp;
 
   /** Действие пользователя: заполнить поля и отправить форму. */
@@ -126,7 +127,8 @@ describe('createAuthApp', () => {
     auth = new FakeAuthService();
     retry = vi.fn<() => void>();
     configureTabs = vi.fn<() => void>();
-    const deps: AuthAppDependencies = { auth, view, redirectUrl: REDIRECT_URL, retry, configureTabs };
+    showHistory = vi.fn<() => void>();
+    const deps: AuthAppDependencies = { auth, view, redirectUrl: REDIRECT_URL, retry, configureTabs, showHistory };
     app = createAuthApp(deps);
   });
 
@@ -626,6 +628,32 @@ describe('createAuthApp', () => {
       chooseMenuItem('account-menu-tabs');
 
       expect(configureTabs).toHaveBeenCalledTimes(1);
+      expect(view.isOpen()).toBe(false);
+    });
+
+    it('«Версии данных» calls showHistory once, and not after stop()', async () => {
+      app.start();
+      await settle();
+
+      chooseMenuItem('account-menu-history');
+
+      expect(showHistory).toHaveBeenCalledTimes(1);
+
+      app.stop();
+      chooseMenuItem('account-menu-history');
+
+      expect(showHistory).toHaveBeenCalledTimes(1);
+    });
+
+    it('without the showHistory dependency the click is harmless', async () => {
+      const deps: AuthAppDependencies = { auth, view, redirectUrl: REDIRECT_URL, retry, configureTabs };
+      app.stop();
+      app = createAuthApp(deps);
+      app.start();
+      await settle();
+
+      chooseMenuItem('account-menu-history');
+
       expect(view.isOpen()).toBe(false);
     });
 

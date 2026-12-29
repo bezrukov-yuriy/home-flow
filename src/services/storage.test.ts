@@ -1,7 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { HiddenTabsStorage, KeyValueStorage, ScheduleStorage, ShoppingStorage, TabStorage, TodoStorage } from './storage';
+import type { HiddenTabsStorage, HistoryStorage, KeyValueStorage, ScheduleStorage, ShoppingStorage, TabStorage, TodoStorage } from './storage';
 import {
   createHiddenTabsStorage,
+  createHistoryStorage,
   createKeyValueStorage,
   createScheduleStorage,
   createShoppingStorage,
@@ -181,6 +182,30 @@ describe('createHiddenTabsStorage', () => {
     });
     expect(broken.load()).toBeNull();
     expect(broken.save('[]')).toBe(false);
+  });
+});
+
+describe('createHistoryStorage', () => {
+  it('saves then loads the same JSON text under the given key', () => {
+    const mem = createMemoryStorage();
+    const storage: HistoryStorage = createHistoryStorage('data-history', () => mem);
+    const text = JSON.stringify({ updatedAt: 123, snapshots: [] });
+
+    expect(storage.save(text)).toBe(true);
+    expect(storage.load()).toBe(text);
+    expect(mem.getItem('data-history')).toBe(text);
+  });
+
+  it('a fresh storage yields null from load', () => {
+    expect(createHistoryStorage('data-history', () => createMemoryStorage()).load()).toBeNull();
+  });
+
+  it('getStorage that throws → load returns null and save returns false', () => {
+    const broken = createHistoryStorage('data-history', () => {
+      throw new Error('blocked');
+    });
+    expect(broken.load()).toBeNull();
+    expect(broken.save('{}')).toBe(false);
   });
 });
 

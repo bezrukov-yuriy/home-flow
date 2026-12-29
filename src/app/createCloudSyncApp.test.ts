@@ -14,6 +14,7 @@ import { createKeyValueStorage, createStorageChanges, createTodoStorage, createT
 import type { KeyValueStorage, StorageChanges } from '../services/storage';
 import type { Ticker } from '../services/ticker';
 import type { SyncChoice } from '../ui/cloudSyncView';
+import type { SyncConflictInfo } from '../domain/cloudSync';
 
 const NOW = new Date(2026, 11, 22, 12, 0, 0);
 const KEYS = ['day-schedule', 'todo-list', 'daily-list', 'shopping-list'];
@@ -149,8 +150,8 @@ function localSnapshot(texts: Record<string, string>): AppConfig {
   );
 }
 
-function fetchOk(config: unknown): CloudConfigResult {
-  return { ok: true, config, updatedAt: null };
+function fetchOk(config: unknown, updatedAt: string | null = null): CloudConfigResult {
+  return { ok: true, config, updatedAt };
 }
 
 function fetchFails(network: boolean): ServiceFailure {
@@ -174,7 +175,7 @@ describe('createCloudSyncApp', () => {
     setAccount: Mock<(user: AuthUser | null) => void>;
     setStatus: Mock<(status: SyncStatus) => void>;
     setError: Mock<(message: string | null) => void>;
-    askConflict: Mock<() => Promise<SyncChoice | null>>;
+    askConflict: Mock<(info: SyncConflictInfo) => Promise<SyncChoice | null>>;
   };
   let onApplied: Mock<() => void>;
   let app: CloudSyncApp;
@@ -235,7 +236,7 @@ describe('createCloudSyncApp', () => {
       setAccount: vi.fn<(user: AuthUser | null) => void>(),
       setStatus: vi.fn<(status: SyncStatus) => void>(),
       setError: vi.fn<(message: string | null) => void>(),
-      askConflict: vi.fn<() => Promise<SyncChoice | null>>().mockResolvedValue(null),
+      askConflict: vi.fn<(info: SyncConflictInfo) => Promise<SyncChoice | null>>().mockResolvedValue(null),
     };
     onApplied = vi.fn<() => void>();
     app = createCloudSyncApp(makeDeps());
@@ -420,6 +421,29 @@ describe('createCloudSyncApp', () => {
 
       expect(saveUserConfig).toHaveBeenCalledTimes(1);
       statusIs('synced');
+    });
+
+    it('askConflict receives info with sections and localModifiedAt: newer is cloud when cloud updatedAt is later', async () => {
+      seed(LOCAL_DATA);
+      const sections = KEYS.map((key) => ({ key, label: key }));
+      // Cloud updatedAt is more recent (1 мин назад), localModifiedAt is 2 мин назад → cloud is newer
+      const cloudUpdatedAt = new Date(NOW.getTime() - 60_000).toISOString();
+      fetchUserConfig.mockResolvedValue(fetchOk(cloudRecord(CLOUD_DATA), cloudUpdatedAt));
+      app = createCloudSyncApp(makeDeps({ sections, localModifiedAt: () => NOW.getTime() - 120_000 }));
+
+      await startSignedIn();
+
+      expect(view.askConflict).toHaveBeenCalledTimes(1);
+      const info = view.askConflict.mock.calls[0]?.[0];
+      expect(info).not.toBeUndefined();
+      if (info !== undefined) {
+        expect(info.newer).toBe('cloud');
+        expect(info.sections.length).toBe(KEYS.length);
+        for (const diff of info.sections) {
+          expect(typeof diff.label).toBe('string');
+          expect(typeof diff.changed).toBe('boolean');
+        }
+      }
     });
 
     it('the cloud returns something that is not a configuration of this application: browser data stays', async () => {

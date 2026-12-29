@@ -245,6 +245,7 @@ h1 {
 .account-menu-button:focus-visible,
 .tabs-setting-check:focus-visible,
 .toast-action:focus-visible,
+.history-item-button:focus-visible,
 .skip-link:focus-visible {
   outline: 2px solid var(--focus-ring);
   outline-offset: 2px;
@@ -1250,7 +1251,13 @@ h1 {
 .account-menu[hidden],
 .account-menu-button[hidden],
 .auth-links[hidden],
-.auth-loading[hidden] {
+.auth-loading[hidden],
+.auth-side-badge[hidden],
+.auth-side-time[hidden],
+.auth-side-section-note[hidden],
+.auth-side-only[hidden],
+.history-item-time[hidden],
+.history-item-summary[hidden] {
   display: none;
 }
 
@@ -1723,6 +1730,169 @@ h1 {
   border-color: var(--color-border);
 }
 
+/* Окно конфликта данных: два блока — браузер и облако — рядом, карточки одинаковой высоты */
+
+.auth-dialog[data-mode='conflict'] {
+  width: min(760px, calc(100vw - 32px));
+}
+
+.auth-sides {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 12px;
+}
+
+.auth-side {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px;
+  background: var(--color-bg);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius);
+}
+
+.auth-side .auth-button {
+  width: 100%;
+  margin-top: auto;
+}
+
+.auth-side .auth-hint {
+  margin-top: 0;
+}
+
+.auth-side-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.auth-side-title {
+  font-size: 16px;
+  color: var(--color-heading);
+}
+
+.auth-side-badge {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--color-next);
+  background: var(--color-next-bg);
+  border-radius: var(--radius-sm);
+  padding: 2px 8px;
+  white-space: nowrap;
+}
+
+.auth-side-time {
+  font-size: 13px;
+  color: var(--color-text-muted);
+}
+
+.auth-side-sections {
+  display: grid;
+  gap: 4px;
+  list-style: none;
+}
+
+.auth-side-section {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 8px;
+  padding: 4px 8px;
+  border-left: 3px solid transparent;
+  border-radius: var(--radius-sm);
+  font-size: 14px;
+}
+
+.auth-side-section-changed {
+  border-left-color: var(--color-accent);
+  background: var(--color-info-bg);
+  color: var(--color-heading);
+  font-weight: 600;
+}
+
+.auth-side-section-name {
+  flex: 1;
+}
+
+.auth-side-section-count {
+  font-variant-numeric: tabular-nums;
+}
+
+.auth-side-section-note {
+  font-size: 12px;
+  font-weight: 400;
+  color: var(--color-text-muted);
+}
+
+.auth-side-only {
+  flex-basis: 100%;
+  font-size: 13px;
+  font-weight: 400;
+  color: var(--color-text-muted);
+  overflow-wrap: anywhere;
+}
+
+/* Окно «Версии данных»: список версий — срок, момент, сводка, кнопка или примечание */
+
+.history-dialog {
+  width: min(560px, calc(100vw - 32px));
+}
+
+.history-list {
+  display: grid;
+  gap: 8px;
+  list-style: none;
+  margin-bottom: 0;
+}
+
+.history-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px;
+  background: var(--color-bg);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius);
+}
+
+.history-item-main {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-width: 0;
+  gap: 2px;
+}
+
+.history-item-title {
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--color-heading);
+}
+
+.history-item-time,
+.history-item-summary,
+.history-item-note {
+  font-size: 13px;
+  color: var(--color-text-muted);
+}
+
+.history-item-summary {
+  overflow-wrap: anywhere;
+}
+
+.history-item-button {
+  flex: none;
+}
+
+.history-item-unavailable {
+  opacity: 0.6;
+}
+
+/* Элементы, скрывающиеся атрибутом hidden: блоки с собственным display */
+
 /* Телефон (≤560 px): вкладки — закреплённая панель внизу экрана, видимые вкладки делят её
    на равные ячейки «значок + подпись» (.tab-icon и .tab-label); скрытые вкладки места не занимают.
    Сверху остаются кнопки аккаунта и конфигурации. Body получает нижний отступ под панель,
@@ -1878,6 +2048,19 @@ h1 {
     height: 40px;
     opacity: 1;
   }
+
+  .auth-sides {
+    grid-template-columns: 1fr;
+  }
+
+  .history-item {
+    flex-wrap: wrap;
+  }
+
+  .history-item-button {
+    width: 100%;
+    min-height: 44px;
+  }
 }
 
 /* Доступность ------------------------------------------------------------------------------------ */
@@ -1914,7 +2097,9 @@ h1 {
   .account-status-popup,
   .toast,
   .empty-state,
-  .server-notice {
+  .server-notice,
+  .auth-side-badge,
+  .auth-side-section-changed {
     border: 1px solid CanvasText;
   }
 }
