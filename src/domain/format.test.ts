@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { formatAgo, formatMoment, formatRemaining, msUntilNextDay, msUntilNextMinute, plural } from './format';
+import { accountInitial, formatAgo, formatMoment, formatRemaining, msUntilNextDay, msUntilNextMinute, plural } from './format';
 
 describe('formatRemaining', () => {
   it('returns "сейчас" for values below one minute', () => {
@@ -208,5 +208,20 @@ describe('formatAgo', () => {
     const now = new Date(2026, 11, 15, 12, 0, 0);
     const future = new Date(2026, 11, 15, 12, 0, 30);
     expect(formatAgo(now, future)).toBe('только что');
+  });
+});
+
+describe('accountInitial', () => {
+  it('первая буква адреса — заглавная', () => {
+    expect(accountInitial('alice@example.test')).toBe('A');
+  });
+
+  it('кириллица и пробелы по краям', () => {
+    expect(accountInitial('  юра@пример.рф ')).toBe('Ю');
+  });
+
+  it('пустому адресу — пустая строка', () => {
+    expect(accountInitial('')).toBe('');
+    expect(accountInitial('   ')).toBe('');
   });
 });

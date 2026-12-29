@@ -1,7 +1,8 @@
 /**
  * Представление окна «Версии данных»: <dialog> со списком версий и кнопкой закрытия.
- * Версии показываются строками — срок, момент снимка, сводка разделов; у доступной версии —
- * кнопка «Вернуть», у недоступной — пояснение. Окно закрывается кнопкой закрытия и кликом по фону.
+ * Версии показываются строками — колонкой: срок и момент снимка в одной строке, под ними
+ * сводка разделов, внизу кнопка «Вернуть» у доступной версии или пояснение у недоступной —
+ * так текст не подходит вплотную к кнопке. Окно закрывается кнопкой закрытия и кликом по фону.
  * Строки переиспользуются между отрисовками.
  *
  * Представление только показывает и сообщает о действиях пользователя; восстановление данных
@@ -109,17 +110,20 @@ export function createHistoryView(elements: HistoryViewElements, options: Histor
     return button;
   }
 
-  /** Строит строку срока: заголовок, момент снимка и сводку; хвост добавляет отрисовка. */
+  /** Строит строку срока: заголовок (срок и момент снимка в одной строке), сводку; хвост добавляет отрисовка. */
   function createRow(id: string): VersionRow {
     const title = document.createElement('span');
     title.className = 'history-item-title';
     const time = document.createElement('span');
     time.className = 'history-item-time';
+    const heading = document.createElement('div');
+    heading.className = 'history-item-heading';
+    heading.append(title, time);
     const summary = document.createElement('span');
     summary.className = 'history-item-summary';
     const main = document.createElement('div');
     main.className = 'history-item-main';
-    main.append(title, time, summary);
+    main.append(heading, summary);
     const item = document.createElement('li');
     item.className = 'history-item';
     item.append(main);

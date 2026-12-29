@@ -4,6 +4,8 @@
  *
  * Кнопка аккаунта открывает меню — всплывающий блок с действиями: «Войти» (без входа),
  * «Повторить» (при ошибке синхронизации), «Настроить вкладки», «Версии данных» и «Выйти» (после входа).
+ * Без входа кнопка показывает значок пользователя и слово «Войти», после входа — аватар с первой
+ * буквой адреса; полный адрес — в подсказке кнопки и над пунктами меню.
  * Нажатие на значок индикатора открывает всплывающий блок с полным текстом статуса.
  *
  * Представление только показывает и сообщает о действиях пользователя; запросы к аккаунту
@@ -12,7 +14,9 @@
  */
 import { syncStatusLabel } from '../domain/cloudSync';
 import type { SyncConflictInfo } from '../domain/cloudSync';
-import type { SectionDifference } from '../domain/dataOverview';
+import { NO_VISIBLE_DIFFERENCE, sectionDifferenceLines } from '../domain/dataOverview';
+import type { DiffSide, SectionDifference } from '../domain/dataOverview';
+import { accountInitial } from '../domain/format';
 import type { AuthUser, SyncStatus } from '../domain/types';
 import type { CloudSyncView, SyncChoice } from './cloudSyncView';
 import { createIcon } from './icons';
@@ -142,9 +146,6 @@ const STATUS_ICONS: Readonly<Record<SyncStatus, IconName>> = {
   offline: 'triangle-exclamation-point',
 };
 
-/** Максимальное число имён записей в «Только здесь»: при большем числе добавляется «и ещё N». */
-export const ONLY_NAMES_SHOWN = 3;
-
 /** Элементы представления — корни из разметки страницы; прочие находятся по id внутри них. */
 export interface AuthViewElements {
   /** Окно аккаунта: <dialog> с полями и кнопками. */
@@ -196,6 +197,8 @@ function required<T extends Element>(root: ParentNode, selector: string, constru
 export function createAuthView(elements: AuthViewElements): AuthView {
   const { dialog, accountButton, accountMenu, accountStatus } = elements;
   const accountEmail = required(accountButton, '#account-email', HTMLElement);
+  const accountAvatar = required(accountButton, '#account-avatar', HTMLElement);
+  const menuUser = required(accountMenu, '#account-menu-user', HTMLElement);
   const menuSignin = required(accountMenu, '#account-menu-signin', HTMLButtonElement);
   const menuRetry = required(accountMenu, '#account-menu-retry', HTMLButtonElement);
   const menuTabs = required(accountMenu, '#account-menu-tabs', HTMLButtonElement);
@@ -307,6 +310,8 @@ export function createAuthView(elements: AuthViewElements): AuthView {
 
   /** Показывает пункты меню по состоянию аккаунта: «Войти» — без входа, «Выйти» — после него, «Повторить» — при ошибке синхронизации. */
   function renderMenu(): void {
+    menuUser.textContent = user?.email ?? '';
+    menuUser.hidden = user === null;
     menuSignin.hidden = user !== null;
     menuRetry.hidden = user === null || syncError === null;
     menuSignout.hidden = user === null;
@@ -337,25 +342,37 @@ export function createAuthView(elements: AuthViewElements): AuthView {
     renderMenu();
   }
 
-  /** Показывает адрес email у значка аккаунта; без входа — «Войти». */
+  /**
+   * Оформляет кнопку аккаунта: без входа — значок пользователя и «Войти», после входа —
+   * аватар с первой буквой адреса (значок и текст скрыты стилем по data-account="in");
+   * имя и подсказка называют действие или адрес.
+   */
   function renderButton(): void {
     if (user === null) {
+      accountButton.removeAttribute('data-account');
+      accountAvatar.hidden = true;
+      accountAvatar.textContent = '';
       accountEmail.textContent = AUTH_SUBMIT_LABELS.signin;
       accountButton.setAttribute('aria-label', AUTH_SUBMIT_LABELS.signin);
       accountButton.title = AUTH_SUBMIT_LABELS.signin;
       return;
     }
+    accountButton.setAttribute('data-account', 'in');
+    accountAvatar.textContent = accountInitial(user.email);
+    accountAvatar.hidden = false;
     accountEmail.textContent = user.email;
     accountButton.setAttribute('aria-label', `Аккаунт: ${user.email}`);
-    // Подсказка показывает адрес полностью, даже если на кнопке он обрезан многоточием.
+    // Подсказка показывает адрес полностью: на кнопке его заменяет аватар.
     accountButton.title = `Аккаунт: ${user.email}`;
   }
 
   /**
-   * Строит строку раздела в списке конфликтов: название, число записей этой стороны,
-   * пометка об отличии и список «Только здесь».
+   * Строит строку раздела в списке конфликтов: название, число записей этой стороны;
+   * у изменившегося раздела — пометка «отличается» и список отличий по строке на запись
+   * (sectionDifferenceLines) — все, без сокращения; когда видимых отличий нет, — общее
+   * пояснение.
    */
-  function buildSectionRow(diff: SectionDifference, isLocal: boolean): HTMLLIElement {
+  function buildSectionRow(diff: SectionDifference, side: DiffSide): HTMLLIElement {
     const li = document.createElement('li');
     li.className = 'auth-side-section' + (diff.changed ? ' auth-side-section-changed' : '');
 
@@ -366,28 +383,28 @@ export function createAuthView(elements: AuthViewElements): AuthView {
 
     const count = document.createElement('span');
     count.className = 'auth-side-section-count';
-    count.textContent = isLocal ? String(diff.localCount) : String(diff.cloudCount);
+    count.textContent = String(side === 'local' ? diff.localCount : diff.cloudCount);
     li.append(count);
 
-    if (diff.changed) {
-      const note = document.createElement('span');
-      note.className = 'auth-side-section-note';
-      note.textContent = 'отличается';
-      li.append(note);
-
-      const onlyList = isLocal ? diff.localOnly : diff.cloudOnly;
-      if (onlyList.length > 0) {
-        const only = document.createElement('span');
-        only.className = 'auth-side-only';
-        const shown = onlyList.slice(0, ONLY_NAMES_SHOWN);
-        const quoted = shown.map((name) => `«${name}»`).join(', ');
-        only.textContent =
-          onlyList.length > ONLY_NAMES_SHOWN
-            ? `Только здесь: ${quoted} и ещё ${onlyList.length - ONLY_NAMES_SHOWN}`
-            : `Только здесь: ${quoted}`;
-        li.append(only);
-      }
+    if (!diff.changed) {
+      return li;
     }
+
+    const note = document.createElement('span');
+    note.className = 'auth-side-section-note';
+    note.textContent = 'отличается';
+    li.append(note);
+
+    const lines = sectionDifferenceLines(diff, side);
+    const list = document.createElement('ul');
+    list.className = 'auth-side-diffs';
+    for (const text of lines.length > 0 ? lines : [NO_VISIBLE_DIFFERENCE]) {
+      const line = document.createElement('li');
+      line.className = 'auth-side-diff';
+      line.textContent = text;
+      list.append(line);
+    }
+    li.append(list);
 
     return li;
   }
@@ -407,12 +424,12 @@ export function createAuthView(elements: AuthViewElements): AuthView {
     conflictLocal.classList.toggle('auth-button-primary', info.newer === 'local');
     conflictCloud.classList.toggle('auth-button-primary', info.newer === 'cloud');
 
-    // Списки разделов
+    // Списки разделов: каждая карточка — свои записи
     sideLocalSections.replaceChildren();
     sideCloudSections.replaceChildren();
     for (const diff of info.sections) {
-      sideLocalSections.append(buildSectionRow(diff, true));
-      sideCloudSections.append(buildSectionRow(diff, false));
+      sideLocalSections.append(buildSectionRow(diff, 'local'));
+      sideCloudSections.append(buildSectionRow(diff, 'cloud'));
     }
   }
 

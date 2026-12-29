@@ -115,3 +115,13 @@ export function formatAgo(now: Date, at: Date): string {
 
   return formatMoment(now, at);
 }
+
+/**
+ * Первая буква адреса email — значок аккаунта (аватар) в верхней строке:
+ * accountInitial('alice@example.test') → 'A', accountInitial('юра@пример.рф') → 'Ю';
+ * пустому адресу отвечает пустая строка.
+ */
+export function accountInitial(email: string): string {
+  const first = [...email.trim()][0];
+  return first === undefined ? '' : first.toLocaleUpperCase('ru-RU');
+}

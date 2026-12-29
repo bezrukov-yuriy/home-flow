@@ -69,8 +69,18 @@ describe('page markup: accessibility and regions', () => {
     expect(tabsPos).toBeGreaterThan(-1);
     expect(historyPos).toBeGreaterThan(-1);
     expect(historyPos).toBeGreaterThan(tabsPos);
-    const historyBtn = /<button id="account-menu-history"[^>]*class="[^"]*account-menu-button[^"]*"[^>]*>Версии данных<\/button>/.exec(menu);
+    const historyBtn = /<button id="account-menu-history"[^>]*class="[^"]*account-menu-button[^"]*"[^>]*>\s*(?:<i data-lucide="[^"]+" aria-hidden="true"><\/i>)?\s*Версии данных\s*<\/button>/.exec(menu);
     expect(historyBtn).toBeDefined();
+  });
+
+  it('every account menu item carries an icon placeholder before its label', () => {
+    const menu = /<div id="account-menu"[^>]*>([\s\S]*?)<\/div>/.exec(HTML)?.[1] ?? '';
+    const buttons = [...menu.matchAll(/<button id="(account-menu-[\w-]+)"[^>]*>([\s\S]*?)<\/button>/g)];
+    const ids = buttons.map((match) => match[1]);
+    expect(ids).toEqual(['account-menu-signin', 'account-menu-retry', 'account-menu-tabs', 'account-menu-history', 'account-menu-signout']);
+    for (const match of buttons) {
+      expect(match[2], match[1] ?? '').toMatch(/^\s*<i data-lucide="[\w-]+" aria-hidden="true"><\/i>\S/);
+    }
   });
 
   it('history dialog is present with correct structure', () => {

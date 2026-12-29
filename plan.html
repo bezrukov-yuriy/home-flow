@@ -100,16 +100,18 @@
             aria-label="Войти"
             title="Войти"
           >
-            <i data-lucide="user" aria-hidden="true"></i>
+            <span class="account-button-icon" aria-hidden="true"><i data-lucide="user" aria-hidden="true"></i></span>
+            <span id="account-avatar" class="account-avatar" aria-hidden="true" hidden></span>
             <span id="account-email" class="account-email">Войти</span>
           </button>
 
           <div id="account-menu" class="account-menu" role="group" aria-label="Аккаунт" hidden>
-            <button id="account-menu-signin" class="account-menu-button" type="button">Войти</button>
-            <button id="account-menu-retry" class="account-menu-button" type="button" hidden>Повторить</button>
-            <button id="account-menu-tabs" class="account-menu-button" type="button">Настроить вкладки</button>
-            <button id="account-menu-history" class="account-menu-button" type="button">Версии данных</button>
-            <button id="account-menu-signout" class="account-menu-button" type="button" hidden>Выйти</button>
+            <p id="account-menu-user" class="account-menu-user" hidden></p>
+            <button id="account-menu-signin" class="account-menu-button" type="button"><i data-lucide="log-in" aria-hidden="true"></i>Войти</button>
+            <button id="account-menu-retry" class="account-menu-button" type="button" hidden><i data-lucide="rotate-cw" aria-hidden="true"></i>Повторить</button>
+            <button id="account-menu-tabs" class="account-menu-button" type="button"><i data-lucide="sliders-horizontal" aria-hidden="true"></i>Настроить вкладки</button>
+            <button id="account-menu-history" class="account-menu-button" type="button"><i data-lucide="history" aria-hidden="true"></i>Версии данных</button>
+            <button id="account-menu-signout" class="account-menu-button" type="button" hidden><i data-lucide="log-out" aria-hidden="true"></i>Выйти</button>
           </div>
 
           <div class="toolbar" role="group" aria-label="Конфигурация">

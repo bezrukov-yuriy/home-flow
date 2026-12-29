@@ -127,6 +127,35 @@ describe('createHistoryView', () => {
     expect(summaryEl?.textContent).toBe(expectedSummary);
   });
 
+  it('the row is a column: tier and moment share one heading, the summary follows, the tail is last', () => {
+    const now = new Date(2026, 11, 22, 12, 0, 0);
+    const snapAt = now.getTime() - 600_000;
+    const versions: import('../domain/dataHistory').HistoryVersion[] = [
+      { tier: firstTier, snapshot: makeSnapshot(snapAt), availability: 'available' },
+      { tier: notNull(HISTORY_TIERS[1]), snapshot: makeSnapshot(snapAt), availability: 'same' },
+    ];
+
+    view.render(versions, now);
+
+    const items = [...dialog.querySelectorAll('.history-item')] as HTMLLIElement[];
+    for (const item of items) {
+      const main = item.firstElementChild;
+      expect(main?.classList.contains('history-item-main')).toBe(true);
+      const heading = main?.querySelector('.history-item-heading');
+      expect(heading?.querySelector('.history-item-title')).not.toBeNull();
+      expect(heading?.querySelector('.history-item-time')).not.toBeNull();
+      expect(heading?.querySelector('.history-item-summary')).toBeNull();
+      expect(main?.querySelector('.history-item-summary')).not.toBeNull();
+    }
+
+    // Хвост строки — после основного блока: кнопка у доступной версии, примечание у недоступной
+    const available = notNull(items[0]);
+    expect(available.lastElementChild?.classList.contains('history-item-button')).toBe(true);
+    expect(available.lastElementChild?.classList.contains('history-item-note')).toBe(false);
+    const same = notNull(items[1]);
+    expect(same.lastElementChild?.classList.contains('history-item-note')).toBe(true);
+  });
+
   it('available row has a "Вернуть" button with correct aria-label and title', () => {
     const now = new Date(2026, 11, 22, 12, 0, 0);
     const snapAt = now.getTime() - 600_000;

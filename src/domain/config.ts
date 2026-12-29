@@ -161,9 +161,9 @@ function parseJson(text: string): unknown | typeof NOT_JSON {
 
 /**
  * Глубокое равенство разобранного JSON: порядок ключей объекта не важен,
- * порядок элементов массива важен.
+ * порядок элементов массива важен. Сравнивает и отдельные записи — элементы массива.
  */
-function jsonEqual(a: unknown, b: unknown): boolean {
+export function jsonEqual(a: unknown, b: unknown): boolean {
   if (Array.isArray(a) || Array.isArray(b)) {
     if (!Array.isArray(a) || !Array.isArray(b)) {
       return false;

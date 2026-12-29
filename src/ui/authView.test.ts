@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { SyncStatus } from '../domain/types';
-import { AUTH_BUSY_LABELS, AUTH_MODES, AUTH_SUBMIT_LABELS, ONLY_NAMES_SHOWN, createAuthView } from './authView';
+import { AUTH_BUSY_LABELS, AUTH_MODES, AUTH_SUBMIT_LABELS, createAuthView } from './authView';
 import type { AuthInput, AuthView, AuthViewElements } from './authView';
 
 /** Сужает T | null к T после проверки expect().not.toBeNull(). */
@@ -10,6 +10,7 @@ function notNull<T>(value: T | null): NonNullable<T> {
   return value as NonNullable<T>;
 }
 import { describeSyncConflict } from '../domain/cloudSync';
+import { NO_VISIBLE_DIFFERENCE } from '../domain/dataOverview';
 import type { SyncConflictInfo } from '../domain/cloudSync';
 
 const ALICE = { id: 'user-alice', email: 'alice@example.test' };
@@ -86,6 +87,9 @@ describe('createAuthView', () => {
     it('without an account the button offers to sign in and the indicator is hidden', () => {
       expect(field('account-email').textContent).toBe('Войти');
       expect(accountButton.getAttribute('aria-label')).toBe('Войти');
+      expect(accountButton.getAttribute('data-account')).toBeNull();
+      expect(field('account-avatar').hidden).toBe(true);
+      expect(field('account-menu-user').hidden).toBe(true);
       expect(accountStatus.hidden).toBe(true);
     });
 
@@ -95,10 +99,28 @@ describe('createAuthView', () => {
       expect(field('account-email').textContent).toBe('alice@example.test');
       expect(accountButton.getAttribute('aria-label')).toBe('Аккаунт: alice@example.test');
       expect(accountButton.title).toBe('Аккаунт: alice@example.test');
+      // Аватар — первая буква адреса заглавной; адрес целиком — над пунктами меню
+      expect(accountButton.getAttribute('data-account')).toBe('in');
+      expect(field('account-avatar').hidden).toBe(false);
+      expect(field('account-avatar').textContent).toBe('A');
+      expect(field('account-menu-user').hidden).toBe(false);
+      expect(field('account-menu-user').textContent).toBe('alice@example.test');
       expect(accountStatus.hidden).toBe(false);
       expect(accountStatus.dataset['status']).toBe('idle');
       expect(statusIconName()).toBe('cloud');
       expect(field('account-status-label').textContent).toBe('Синхронизация включена');
+    });
+
+    it('signing out returns the sign-in look of the button', () => {
+      view.setAccount(ALICE);
+      view.setAccount(null);
+
+      expect(accountButton.getAttribute('data-account')).toBeNull();
+      expect(field('account-avatar').hidden).toBe(true);
+      expect(field('account-avatar').textContent).toBe('');
+      expect(field('account-email').textContent).toBe('Войти');
+      expect(field('account-menu-user').hidden).toBe(true);
+      expect(field('account-menu-user').textContent).toBe('');
     });
 
     it('every status has its own icon and full text for screen readers and the status button', () => {
@@ -1114,9 +1136,17 @@ describe('createAuthView', () => {
       await q2;
     });
 
-    it('section rows show labels, counts, changed flag, note and only-here list capped at 3 names', async () => {
+    /** Тексты строк отличий (li.auth-side-diff) в строке раздела карточки. */
+    function diffLines(side: 'local' | 'cloud', index = 0): string[] {
+      const rows = field(`auth-side-${side}-sections`).querySelectorAll('.auth-side-section');
+      const row = notNull(rows[index] as HTMLElement | null);
+      return [...row.querySelectorAll('.auth-side-diff')].map((line) => line.textContent);
+    }
+
+    it('section rows show labels, counts, changed flag, note and every differing record as a line', async () => {
       const now = new Date(2026, 11, 22, 12, 0, 0);
-      // Create data where some sections differ significantly
+      // Local has three records the cloud lacks; the cloud has four the browser lacks —
+      // more than three, and all of them are listed.
       const localItems = Array.from({ length: 8 }, (_, i) => `item${i + 1}`).join('\n');
       const cloudItems = Array.from({ length: 5 }, (_, i) => `item${i + 1}`).join('\n') + '\nextra1\nextra2\nextra3\nextra4';
       const local = new Map<string, string>([['day-schedule', localItems], ['todo-list', '[]'], ['daily-list', '[]'], ['shopping-list', '']]);
@@ -1129,19 +1159,89 @@ describe('createAuthView', () => {
       const info = describeSyncConflict([], sections, local, cloud, now.getTime() - 120_000, new Date(now.getTime() - 60_000).toISOString(), now);
       const q = view.askConflict(info);
 
-      // Check changed section has the classes and note
+      // Изменившийся раздел: класс, название, число записей своей стороны, пометка и строки отличий
       const localSectionRows = field('auth-side-local-sections').querySelectorAll('.auth-side-section');
       const changedRow = notNull(localSectionRows[0] as HTMLElement | null);
       expect(changedRow.classList.contains('auth-side-section-changed')).toBe(true);
-      const nameEl = changedRow.querySelector('.auth-side-section-name');
-      expect(nameEl?.textContent).toBe('Расписание');
-      const countEl = changedRow.querySelector('.auth-side-section-count');
-      expect(countEl?.textContent).toBe('8');
-      const noteEl = changedRow.querySelector('.auth-side-section-note');
-      expect(noteEl?.textContent).toBe('отличается');
-      const onlyEl = changedRow.querySelector('.auth-side-only');
-      // Local-only: item6, item7, item8 — exactly 3, no "и ещё"
-      expect(onlyEl?.textContent).toBe('Только здесь: «item6», «item7», «item8»');
+      expect(changedRow.querySelector('.auth-side-section-name')?.textContent).toBe('Расписание');
+      expect(changedRow.querySelector('.auth-side-section-count')?.textContent).toBe('8');
+      expect(changedRow.querySelector('.auth-side-section-note')?.textContent).toBe('отличается');
+      expect(diffLines('local')).toEqual([
+        '«item6» — только здесь',
+        '«item7» — только здесь',
+        '«item8» — только здесь',
+      ]);
+
+      // Карточка облака — свои записи, без сокращения: четыре, а не три и «и ещё 1»
+      const cloudRow = notNull(field('auth-side-cloud-sections').querySelectorAll('.auth-side-section')[0] as HTMLElement | null);
+      expect(cloudRow.querySelector('.auth-side-section-count')?.textContent).toBe('9');
+      expect(diffLines('cloud')).toEqual([
+        '«extra1» — только здесь',
+        '«extra2» — только здесь',
+        '«extra3» — только здесь',
+        '«extra4» — только здесь',
+      ]);
+
+      // Не изменившийся раздел: без пометки и без строк отличий
+      const sameRow = notNull(localSectionRows[1] as HTMLElement | null);
+      expect(sameRow.classList.contains('auth-side-section-changed')).toBe(false);
+      expect(sameRow.querySelector('.auth-side-section-note')).toBeNull();
+      expect(sameRow.querySelector('.auth-side-diffs')).toBeNull();
+      expect(sameRow.querySelector('.auth-side-section-count')?.textContent).toBe('0');
+
+      dialog.close();
+      await q;
+    });
+
+    it('a record with the same name but different details is described on both cards, this side first', async () => {
+      const now = new Date(2026, 11, 22, 12, 0, 0);
+      const local = new Map<string, string>([
+        ['todo-list', '[{"check":true,"title":"Позвонить маме"},{"check":false,"title":"Полить цветы"}]'],
+        ['shopping-list', '[{"name":"огурцы","count":2,"unit":"кг","check":false}]'],
+      ]);
+      const cloud = new Map<string, string>([
+        ['todo-list', '[{"check":false,"title":"Позвонить маме"}]'],
+        ['shopping-list', '[{"name":"огурцы","count":1,"unit":"кг","check":true}]'],
+      ]);
+      const sections = [
+        { key: 'todo-list', label: 'Задачи' },
+        { key: 'shopping-list', label: 'Покупки' },
+      ];
+
+      const info = describeSyncConflict([], sections, local, cloud, null, null, now);
+      const q = view.askConflict(info);
+
+      expect(diffLines('local', 0)).toEqual([
+        '«Полить цветы» — только здесь',
+        '«Позвонить маме» — в браузере выполнена, в облаке не выполнена',
+      ]);
+      expect(diffLines('cloud', 0)).toEqual([
+        '«Позвонить маме» — в облаке не выполнена, в браузере выполнена',
+      ]);
+      expect(diffLines('local', 1)).toEqual(['«огурцы» — в браузере 2 кг, в облаке 1 кг, куплено']);
+      expect(diffLines('cloud', 1)).toEqual(['«огурцы» — в облаке 1 кг, куплено, в браузере 2 кг']);
+
+      dialog.close();
+      await q;
+    });
+
+    it('a section that differs only in order gets the common explanation on both cards', async () => {
+      const now = new Date(2026, 11, 22, 12, 0, 0);
+      const local = new Map<string, string>([
+        ['todo-list', '[{"check":false,"title":"a"},{"check":false,"title":"b"}]'],
+        ['shopping-list', '[]'],
+      ]);
+      const cloud = new Map<string, string>([
+        ['todo-list', '[{"check":false,"title":"b"},{"check":false,"title":"a"}]'],
+        ['shopping-list', '[]'],
+      ]);
+      const sections = [{ key: 'todo-list', label: 'Задачи' }];
+
+      const info = describeSyncConflict([], sections, local, cloud, null, null, now);
+      const q = view.askConflict(info);
+
+      expect(diffLines('local')).toEqual([NO_VISIBLE_DIFFERENCE]);
+      expect(diffLines('cloud')).toEqual([NO_VISIBLE_DIFFERENCE]);
 
       dialog.close();
       await q;
@@ -1161,10 +1261,6 @@ describe('createAuthView', () => {
       expect(field('auth-side-cloud-sections').children.length).toBe(0);
 
       view.close();
-    });
-
-    it('ONLY_NAMES_SHOWN equals 3', () => {
-      expect(ONLY_NAMES_SHOWN).toBe(3);
     });
   });
 
