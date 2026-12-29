@@ -3,6 +3,8 @@
  * Текущее время всегда передаётся параметром now.
  */
 
+import { formatAgo, msUntilAgoChanges } from './format';
+
 /** Одна задача. Формат совпадает с элементами массива в хранилище (ключ `todo-list`). */
 export interface TodoItem {
   /** Выполнена ли задача. */
@@ -123,6 +125,34 @@ export function addTodo(
     dateEnd: '',
   };
   return sortTodos([item, ...items]);
+}
+
+/** До скольких дней возраст задачи показывается в днях («Создана 12 дней назад»); старше — датой создания. */
+export const TODO_AGE_DAYS = 30;
+
+/** Момент создания задачи; null — дата записи отсутствует или некорректна. */
+function createdAt(item: TodoItem): Date | null {
+  const ms = Date.parse(item.dateStart);
+  return Number.isNaN(ms) ? null : new Date(ms);
+}
+
+/**
+ * Подпись возраста задачи — сколько прошло с её создания: «Создана только что», «Создана 5 минут назад»,
+ * «Создана 2 часа назад», «Создана 3 дня назад» — до TODO_AGE_DAYS дней; старше — момент создания
+ * («Создана 29 декабря, 14:05»). Некорректная или отсутствующая дата создания — null: подпись не показывается.
+ */
+export function createdAgoText(item: TodoItem, now: Date): string | null {
+  const at = createdAt(item);
+  return at === null ? null : `Создана ${formatAgo(now, at, TODO_AGE_DAYS)}`;
+}
+
+/**
+ * Сколько миллисекунд осталось до смены подписи возраста задачи (createdAgoText);
+ * null — у задачи нет корректной даты создания, ждать нечего.
+ */
+export function msUntilCreatedAgoChanges(item: TodoItem, now: Date): number | null {
+  const at = createdAt(item);
+  return at === null ? null : msUntilAgoChanges(now, at, TODO_AGE_DAYS);
 }
 
 /** Результат переключения отметки выполнения. */

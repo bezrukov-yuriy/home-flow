@@ -219,6 +219,8 @@ const todoApp = createTodoApp({
   list: getRequiredElement('todo-list', HTMLElement),
   storage: createTodoStorage(TODO_STORAGE_KEY, getStorage),
   clock: systemClock,
+  // Подпись возраста «Создана …» стареет без перерисовки списка — тикер ждёт ближайшей смены.
+  ticker: createTicker(),
   confirmDialog: createSystemConfirm(),
   undo,
   view: createTodoView({

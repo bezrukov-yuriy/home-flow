@@ -2,6 +2,7 @@ import type { TodoItem } from '../domain/todo';
 import {
   addTodo,
   moveTodo,
+  msUntilCreatedAgoChanges,
   parseTodos,
   pruneTodos,
   removeTodo,
@@ -41,6 +42,9 @@ export function deletedTodoLabel(title: string): string {
 /** Запас, чтобы сброс отметок пришёлся уже после полуночи, а не на границу суток. */
 export const MIDNIGHT_GRACE_MS = 100;
 
+/** Запас, чтобы обновление подписи возраста пришёлось уже после границы, а не на неё. */
+export const AGE_GRACE_MS = 100;
+
 /** Зависимости для создания приложения списка задач. */
 export interface TodoAppDependencies {
   readonly input: HTMLInputElement;
@@ -59,11 +63,16 @@ export interface TodoAppDependencies {
   readonly view: TodoView;
   /** Отмена последнего разрушающего действия; без неё удаление не отменяется. */
   readonly undo?: Undo;
+  /**
+   * Ждёт ближайшей смены подписи возраста «Создана …»: пока страница открыта, подписи задач
+   * стареют без перерисовки списка. Без тикера они обновляются только при перерисовке.
+   */
+  readonly ticker?: Ticker;
 }
 
 /** Зависимости для создания приложения ежедневных задач. */
 export interface DailyTodoAppDependencies extends TodoAppDependencies {
-  /** Ждёт полуночи: в новый день отметки сбрасываются, пока страница открыта. */
+  /** Ждёт ближайшей полуночи (в новый день отметки сбрасываются) и смены подписей возраста, пока страница открыта. */
   readonly ticker: Ticker;
   /** По умолчанию — document. */
   readonly page?: VisibilitySource;
@@ -120,9 +129,8 @@ const DAILY_TODO_RULES: TodoRules = {
   advance: resetDailyTodos,
 };
 
-/** Слежение за временем: таймер до полуночи и видимость страницы. */
+/** Слежение за страницей: ежедневные задачи проверяют смену суток, когда страница снова становится видимой. */
 interface TimeTracking {
-  readonly ticker: Ticker;
   readonly page: VisibilitySource | undefined;
 }
 
@@ -143,7 +151,7 @@ export function createTodoApp(deps: TodoAppDependencies): TodoApp {
  * список разом нельзя, отдельную задачу удаляют кнопкой в её строке.
  */
 export function createDailyTodoApp(deps: DailyTodoAppDependencies): DailyTodoApp {
-  return createTaskListApp(deps, DAILY_TODO_RULES, { ticker: deps.ticker, page: deps.page });
+  return createTaskListApp(deps, DAILY_TODO_RULES, { page: deps.page });
 }
 
 function createTaskListApp(deps: TodoAppDependencies, rules: TodoRules, tracking: TimeTracking | null): DailyTodoApp {
@@ -163,6 +171,12 @@ function createTaskListApp(deps: TodoAppDependencies, rules: TodoRules, tracking
     deps.view.setStorageWarning(!saved);
   }
 
+  /** Перерисовывает список с текущим временем (подписи возраста) и ждёт ближайшей их смены. */
+  function draw(): void {
+    deps.view.render(items, deps.clock.now());
+    followTime();
+  }
+
   function add(): boolean {
     const title = deps.input.value;
     if (title.trim() === '') {
@@ -171,7 +185,7 @@ function createTaskListApp(deps: TodoAppDependencies, rules: TodoRules, tracking
     items = addTodo(items, title, deps.clock.now());
     deps.input.value = '';
     persist();
-    deps.view.render(items);
+    draw();
     return true;
   }
 
@@ -186,7 +200,7 @@ function createTaskListApp(deps: TodoAppDependencies, rules: TodoRules, tracking
     }
     items = snapshot;
     persist();
-    deps.view.render(items);
+    draw();
   }
 
   /** Запоминает разрушенное состояние для отмены, если отмена подключена. */
@@ -203,7 +217,7 @@ function createTaskListApp(deps: TodoAppDependencies, rules: TodoRules, tracking
     const snapshotEpoch = epoch;
     items = [];
     persist();
-    deps.view.render(items);
+    draw();
     offerUndo(texts.undoLabel, () => restoreSnapshot(previous, snapshotEpoch));
   }
 
@@ -215,7 +229,7 @@ function createTaskListApp(deps: TodoAppDependencies, rules: TodoRules, tracking
     }
     items = next;
     persist();
-    deps.view.render(items);
+    draw();
   }
 
   /** Перестановка задачи: порядок задаёт перетаскивание или ↑ ↓; не разрушительное действие, в отмену не попадает. */
@@ -226,7 +240,7 @@ function createTaskListApp(deps: TodoAppDependencies, rules: TodoRules, tracking
     }
     items = next;
     persist();
-    deps.view.render(items);
+    draw();
   }
 
   /**
@@ -246,7 +260,7 @@ function createTaskListApp(deps: TodoAppDependencies, rules: TodoRules, tracking
     const snapshotEpoch = epoch;
     items = removeTodo(items, target);
     persist();
-    deps.view.render(items);
+    draw();
     offerUndo(deletedTodoLabel(target.title), () => restoreSnapshot(previous, snapshotEpoch));
     if (hadFocus) {
       const neighbor = items[Math.min(index, items.length - 1)];
@@ -268,7 +282,7 @@ function createTaskListApp(deps: TodoAppDependencies, rules: TodoRules, tracking
     }
     items = result.items;
     persist();
-    deps.view.render(items);
+    draw();
     if (hadFocus) {
       deps.view.focusCheck(result.item);
     }
@@ -282,7 +296,7 @@ function createTaskListApp(deps: TodoAppDependencies, rules: TodoRules, tracking
     }
     items = next;
     persist();
-    deps.view.render(items);
+    draw();
   }
 
   /** Восстанавливает список из хранилища и приводит его к текущему времени по правилам списка. */
@@ -300,15 +314,32 @@ function createTaskListApp(deps: TodoAppDependencies, rules: TodoRules, tracking
     }
   }
 
-  /** Ждёт ближайшей полуночи: в новый день отметки сбрасываются, пока страница открыта. */
+  /**
+   * Ждёт ближайшего изменения списка, пока страница открыта: для ежедневных задач — полуночи
+   * (в новый день отметки сбрасываются), для всякой задачи с корректной датой создания — момента,
+   * когда её подпись возраста «Создана …» должна измениться. Берётся более ранний из них.
+   * Новое расписание заменяет прежнее; ждать нечего — прежнее отменяется.
+   */
   function followTime(): void {
-    if (tracking === null) {
+    const ticker = deps.ticker;
+    if (ticker === undefined) {
       return;
     }
-    // Новое расписание заменяет прежнее — повторный вызов лишь сдвигает ожидание на следующую полночь.
-    tracking.ticker.schedule(() => {
+    const now = deps.clock.now();
+    let delay = tracking === null ? Number.POSITIVE_INFINITY : msUntilNextDay(now, MIDNIGHT_GRACE_MS);
+    for (const item of items) {
+      const untilChange = msUntilCreatedAgoChanges(item, now);
+      if (untilChange !== null) {
+        delay = Math.min(delay, untilChange + AGE_GRACE_MS);
+      }
+    }
+    if (!Number.isFinite(delay)) {
+      ticker.cancel();
+      return;
+    }
+    ticker.schedule(() => {
       app.refresh();
-    }, msUntilNextDay(deps.clock.now(), MIDNIGHT_GRACE_MS));
+    }, delay);
   }
 
   const app: DailyTodoApp = {
@@ -404,10 +435,9 @@ function createTaskListApp(deps: TodoAppDependencies, rules: TodoRules, tracking
           }
         };
         page.addEventListener('visibilitychange', visibilityListener);
-        followTime();
       }
 
-      deps.view.render(items);
+      draw();
     },
     stop() {
       if (!started) {
@@ -445,13 +475,14 @@ function createTaskListApp(deps: TodoAppDependencies, rules: TodoRules, tracking
         visibilityListener = null;
       }
 
-      tracking?.ticker.cancel();
+      deps.ticker?.cancel();
     },
     refresh() {
       if (!started) {
         return;
       }
       advance();
+      deps.view.updateAges(deps.clock.now());
       followTime();
     },
     items() {

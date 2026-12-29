@@ -2,7 +2,9 @@ import { describe, expect, it } from 'vitest';
 import type { TodoItem } from './todo';
 import {
   addTodo,
+  createdAgoText,
   moveTodo,
+  msUntilCreatedAgoChanges,
   parseTodos,
   pruneTodos,
   removeTodo,
@@ -11,6 +13,7 @@ import {
   serializeTodos,
   sortTodos,
   toggleTodo,
+  TODO_AGE_DAYS,
   TODO_KEEP_DAYS,
 } from './todo';
 
@@ -417,5 +420,93 @@ describe('renameTodo', () => {
     const outsider = makeItem({ title: 'Чужая' });
 
     expect(renameTodo(items, outsider, 'Новое')).toBe(items);
+  });
+});
+
+describe('возраст задачи', () => {
+  it('TODO_AGE_DAYS равно 30', () => {
+    expect(TODO_AGE_DAYS).toBe(30);
+  });
+
+  it('createdAgoText: dateStart = now → "Создана только что"', () => {
+    const item = makeItem({ dateStart: NOW.toISOString() });
+    expect(createdAgoText(item, NOW)).toBe('Создана только что');
+  });
+
+  it('createdAgoText: now − 5 мин → "Создана 5 минут назад"', () => {
+    const item = makeItem({ dateStart: new Date(NOW.getTime() - 5 * 60_000).toISOString() });
+    expect(createdAgoText(item, NOW)).toBe('Создана 5 минут назад');
+  });
+
+  it('createdAgoText: now − 3 ч → "Создана 3 часа назад"', () => {
+    const item = makeItem({ dateStart: new Date(NOW.getTime() - 3 * 3_600_000).toISOString() });
+    expect(createdAgoText(item, NOW)).toBe('Создана 3 часа назад');
+  });
+
+  it('createdAgoText: now − 2 суток → "Создана 2 дня назад"', () => {
+    const item = makeItem({ dateStart: new Date(NOW.getTime() - 2 * DAY_MS).toISOString() });
+    expect(createdAgoText(item, NOW)).toBe('Создана 2 дня назад');
+  });
+
+  it('createdAgoText: now − 12 суток → "Создана 12 дней назад"', () => {
+    const item = makeItem({ dateStart: new Date(NOW.getTime() - 12 * DAY_MS).toISOString() });
+    expect(createdAgoText(item, NOW)).toBe('Создана 12 дней назад');
+  });
+
+  it('createdAgoText: now − 31 сутки → formatMoment', () => {
+    const now = new Date(2026, 11, 15, 12, 0, 0);
+    // 31 сутки назад: Nov 14 12:00
+    const at31 = new Date(2026, 10, 15, 12, 0, 0);
+    const item = makeItem({ dateStart: at31.toISOString() });
+    expect(createdAgoText(item, now)).toBe('Создана 15 ноября, 12:00');
+  });
+
+  it('createdAgoText: пустая dateStart → null', () => {
+    const item = makeItem({ dateStart: '' });
+    expect(createdAgoText(item, NOW)).toBeNull();
+  });
+
+  it('createdAgoText: некорректная dateStart → null', () => {
+    const item = makeItem({ dateStart: 'не дата' });
+    expect(createdAgoText(item, NOW)).toBeNull();
+  });
+
+  it('msUntilCreatedAgoChanges: задача создана 30 с назад → 30_000', () => {
+    const item = makeItem({ dateStart: new Date(NOW.getTime() - 30_000).toISOString() });
+    expect(msUntilCreatedAgoChanges(item, NOW)).toBe(30_000);
+  });
+
+  it('msUntilCreatedAgoChanges: некорректная dateStart → null', () => {
+    const item = makeItem({ dateStart: '' });
+    expect(msUntilCreatedAgoChanges(item, NOW)).toBeNull();
+  });
+
+  it('toggleTodo сохраняет dateStart в новом объекте', () => {
+    const item = makeItem({ title: 'Задача', dateStart: '2026-12-10T09:00:00.000Z' });
+    const result = toggleTodo([item], item, NOW);
+    expect(result).not.toBeNull();
+    expect(result?.item.dateStart).toBe('2026-12-10T09:00:00.000Z');
+  });
+
+  it('renameTodo сохраняет dateStart', () => {
+    const item = makeItem({ title: 'Задача', dateStart: '2026-12-10T09:00:00.000Z' });
+    const next = renameTodo([item], item, 'Новое');
+    expect(next[0]?.dateStart).toBe('2026-12-10T09:00:00.000Z');
+  });
+
+  it('moveTodo сохраняет dateStart', () => {
+    const a = makeItem({ title: 'A', dateStart: '2026-12-10T09:00:00.000Z' });
+    const b = makeItem({ title: 'B', dateStart: '2026-12-09T09:00:00.000Z' });
+    const result = moveTodo([a, b], a, b);
+    expect(result[0]?.dateStart).toBe('2026-12-10T09:00:00.000Z');
+  });
+
+  it('sortTodos сохраняет dateStart', () => {
+    const a = makeItem({ title: 'A', dateStart: '2026-12-10T09:00:00.000Z' });
+    const b = makeItem({ title: 'B', dateStart: '2026-12-09T09:00:00.000Z' });
+    const result = sortTodos([b, a]);
+    // Невыполненные сохраняют порядок массива: [b, a]
+    expect(result[0]?.dateStart).toBe('2026-12-09T09:00:00.000Z');
+    expect(result[1]?.dateStart).toBe('2026-12-10T09:00:00.000Z');
   });
 });

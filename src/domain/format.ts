@@ -86,11 +86,14 @@ export function formatMoment(now: Date, at: Date): string {
   return `${atDate} ${MONTH_GENITIVE[atMonth]} ${atYear}`;
 }
 
+/** По умолчанию formatAgo считает днями не дольше недели; старше показывает дату (formatMoment). */
+export const AGO_MAX_DAYS = 7;
+
 /**
  * Сколько прошло от at до now: «только что», «5 минут назад», «2 часа назад», «3 дня назад»;
- * дольше недели — formatMoment.
+ * дольше maxDays суток (по умолчанию — неделя) — formatMoment.
  */
-export function formatAgo(now: Date, at: Date): string {
+export function formatAgo(now: Date, at: Date, maxDays = AGO_MAX_DAYS): string {
   const diff = now.getTime() - at.getTime();
 
   if (diff < 60_000) {
@@ -108,12 +111,39 @@ export function formatAgo(now: Date, at: Date): string {
     return `${hours} ${plural(hours, 'час', 'часа', 'часов')} назад`;
   }
 
-  if (diff < 7 * 86_400_000) {
+  if (diff < maxDays * 86_400_000) {
     const days = Math.floor(diff / 86_400_000);
     return `${days} ${plural(days, 'день', 'дня', 'дней')} назад`;
   }
 
   return formatMoment(now, at);
+}
+
+/**
+ * Сколько миллисекунд осталось до смены текста formatAgo(now, at, maxDays): конец «только что»,
+ * следующая минута, час или сутки возраста; когда показывается дата (formatMoment) — до полуночи.
+ * Текст меняется на границах, кратных единице измерения, от момента at.
+ */
+export function msUntilAgoChanges(now: Date, at: Date, maxDays = AGO_MAX_DAYS): number {
+  const diff = now.getTime() - at.getTime();
+
+  if (diff < 60_000) {
+    // В том числе пока at в будущем: «только что» сменится через минуту после at.
+    return 60_000 - diff;
+  }
+
+  if (diff >= maxDays * 86_400_000) {
+    return msUntilNextDay(now);
+  }
+
+  let step = 60_000;
+  if (diff >= 86_400_000) {
+    step = 86_400_000;
+  }
+  else if (diff >= 3_600_000) {
+    step = 3_600_000;
+  }
+  return step - (diff % step);
 }
 
 /**

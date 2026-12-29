@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { accountInitial, formatAgo, formatMoment, formatRemaining, msUntilNextDay, msUntilNextMinute, plural } from './format';
+import { accountInitial, AGO_MAX_DAYS, formatAgo, formatMoment, formatRemaining, msUntilAgoChanges, msUntilNextDay, msUntilNextMinute, plural } from './format';
 
 describe('formatRemaining', () => {
   it('returns "сейчас" for values below one minute', () => {
@@ -208,6 +208,120 @@ describe('formatAgo', () => {
     const now = new Date(2026, 11, 15, 12, 0, 0);
     const future = new Date(2026, 11, 15, 12, 0, 30);
     expect(formatAgo(now, future)).toBe('только что');
+  });
+});
+
+describe('AGO_MAX_DAYS', () => {
+  it('equals 7', () => {
+    expect(AGO_MAX_DAYS).toBe(7);
+  });
+});
+
+describe('formatAgo: maxDays boundary', () => {
+  it('at = now − 10 days (default maxDays=7) → formatMoment', () => {
+    const now = new Date(2026, 11, 15, 12, 0, 0);
+    const at = new Date(2026, 11, 5, 12, 0, 0);
+    expect(formatAgo(now, at)).toBe(formatMoment(now, at));
+    expect(formatAgo(now, at)).toBe('5 декабря, 12:00');
+  });
+
+  it('at = now − 10 days with maxDays=30 → "10 дней назад"', () => {
+    const now = new Date(2026, 11, 15, 12, 0, 0);
+    const at = new Date(2026, 11, 5, 12, 0, 0);
+    expect(formatAgo(now, at, 30)).toBe('10 дней назад');
+  });
+
+  it('at = now − 30 суток с maxDays=30 → форматMoment (строго меньше maxDays*86_400_000)', () => {
+    const now = new Date(2026, 11, 15, 12, 0, 0);
+    // 30 суток ровно: diff === maxDays * 86_400_000 → не строго меньше → formatMoment
+    const at30 = new Date(2026, 10, 15, 12, 0, 0);
+    expect(formatAgo(now, at30, 30)).toBe(formatMoment(now, at30));
+    expect(formatAgo(now, at30, 30)).toBe('15 ноября, 12:00');
+  });
+
+  it('at = now − 30 дней − 1 минута с maxDays=30 → formatMoment', () => {
+    const now = new Date(2026, 11, 15, 12, 0, 0);
+    // 30 суток + 1 минута назад: Nov 14 23:59
+    const at30m1 = new Date(2026, 10, 14, 23, 59, 0);
+    expect(formatAgo(now, at30m1, 30)).toBe(formatMoment(now, at30m1));
+    expect(formatAgo(now, at30m1, 30)).toBe('14 ноября, 23:59');
+  });
+});
+
+describe('msUntilAgoChanges', () => {
+  it('at = now − 30 с → 30_000', () => {
+    const now = new Date(2026, 11, 15, 12, 0, 0);
+    const at = new Date(2026, 11, 15, 11, 59, 30);
+    expect(msUntilAgoChanges(now, at)).toBe(30_000);
+  });
+
+  it('at = now − 90 с → 30_000', () => {
+    const now = new Date(2026, 11, 15, 12, 0, 0);
+    const at = new Date(2026, 11, 15, 11, 58, 30);
+    expect(msUntilAgoChanges(now, at)).toBe(30_000);
+  });
+
+  it('at = now − 59 мин → 60_000', () => {
+    const now = new Date(2026, 11, 15, 12, 0, 0);
+    const at = new Date(2026, 11, 15, 11, 1, 0);
+    expect(msUntilAgoChanges(now, at)).toBe(60_000);
+  });
+
+  it('at = now − 90 мин → 1_800_000', () => {
+    const now = new Date(2026, 11, 15, 12, 0, 0);
+    const at = new Date(2026, 11, 15, 10, 30, 0);
+    expect(msUntilAgoChanges(now, at)).toBe(1_800_000);
+  });
+
+  it('at = now − 23 ч → 3_600_000', () => {
+    const now = new Date(2026, 11, 15, 12, 0, 0);
+    const at = new Date(2026, 11, 14, 13, 0, 0);
+    expect(msUntilAgoChanges(now, at)).toBe(3_600_000);
+  });
+
+  it('at = now − 36 ч → 43_200_000', () => {
+    const now = new Date(2026, 11, 15, 12, 0, 0);
+    // 36 часов назад = Dec 14 00:00
+    const at = new Date(2026, 11, 14, 0, 0, 0);
+    expect(msUntilAgoChanges(now, at)).toBe(43_200_000);
+  });
+
+  it('at = now − 6 суток 23 ч → 3_600_000', () => {
+    const now = new Date(2026, 11, 15, 12, 0, 0);
+    const at = new Date(2026, 11, 9, 13, 0, 0);
+    expect(msUntilAgoChanges(now, at)).toBe(3_600_000);
+  });
+
+  it('at = now − 7 суток (по умолчанию maxDays=7) → msUntilNextDay', () => {
+    const now = new Date(2026, 11, 15, 12, 0, 0);
+    const at = new Date(2026, 11, 8, 12, 0, 0);
+    expect(msUntilAgoChanges(now, at)).toBe(msUntilNextDay(now));
+  });
+
+  it('at = now − 7 суток с maxDays=30 → 86_400_000', () => {
+    const now = new Date(2026, 11, 15, 12, 0, 0);
+    const at = new Date(2026, 11, 8, 12, 0, 0);
+    expect(msUntilAgoChanges(now, at, 30)).toBe(86_400_000);
+  });
+
+  it('at = now − 30 суток с maxDays=30 → formatMoment', () => {
+    const now = new Date(2026, 11, 15, 12, 0, 0);
+    // 30 суток назад: Nov 15 12:00
+    const at30 = new Date(2026, 10, 15, 12, 0, 0);
+    expect(formatAgo(now, at30, 30)).toBe(formatMoment(now, at30));
+    expect(formatAgo(now, at30, 30)).toBe('15 ноября, 12:00');
+  });
+
+  it('at = now − 30 суток с maxDays=30 → msUntilAgoChanges возвращает msUntilNextDay', () => {
+    const now = new Date(2026, 11, 15, 12, 0, 0);
+    const at30 = new Date(2026, 10, 15, 12, 0, 0);
+    expect(msUntilAgoChanges(now, at30, 30)).toBe(msUntilNextDay(now));
+  });
+
+  it('at в будущем (now + 20 с) → 80_000', () => {
+    const now = new Date(2026, 11, 15, 12, 0, 0);
+    const at = new Date(2026, 11, 15, 12, 0, 20);
+    expect(msUntilAgoChanges(now, at)).toBe(80_000);
   });
 });
 

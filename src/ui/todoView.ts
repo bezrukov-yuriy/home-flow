@@ -3,12 +3,14 @@
  * (новые добавляются, пропавшие удаляются), поэтому объект задачи — ключ карты узлов.
  *
  * Строка: рукоятка перетаскивания (`.todo-drag`, видна только у невыполненных), кнопка-отметка,
- * название и кнопки действий — «Изменить» (правка названия) и «Удалить» (кнопки `.todo-edit-button`
- * и `.todo-delete-button`). Клики по списку приложение разбирает делегированием: сначала actionFor
- * (нажата кнопка действия?), затем — отметка. Правка — поле вместо названия: Enter
- * сохраняет, Esc отменяет, потеря фокуса сохраняет.
+ * блок текста (`.todo-body`) с названием и подписью возраста под ним (`.todo-created` — «Создана
+ * 2 часа назад»; её обновляет updateAges, не перестраивая строки) и кнопки действий — «Изменить»
+ * (правка названия) и «Удалить» (кнопки `.todo-edit-button` и `.todo-delete-button`). Клики по списку
+ * приложение разбирает делегированием: сначала actionFor (нажата кнопка действия?), затем — отметка.
+ * Правка — поле вместо названия: Enter сохраняет, Esc отменяет, потеря фокуса сохраняет.
  */
 import type { TodoItem } from '../domain/todo';
+import { createdAgoText } from '../domain/todo';
 import { createIcon } from './icons';
 import { createSortableList } from './sortableList';
 
@@ -34,11 +36,17 @@ export type TodoAction = 'drag' | 'edit' | 'delete';
 /** Представление списка задач. */
 export interface TodoView {
   /**
-   * Полностью обновляет список: порядок элементов равен порядку задач в массиве.
-   * Кнопка «Очистить всё», если она есть, доступна, только когда список не пуст; когда задач нет,
-   * показывается сообщение пустого списка (если оно передано). Правка не прерывается.
+   * Полностью обновляет список: порядок элементов равен порядку задач в массиве; now — текущее
+   * время, по нему считаются подписи возраста «Создана …». Кнопка «Очистить всё», если она есть,
+   * доступна, только когда список не пуст; когда задач нет, показывается сообщение пустого списка
+   * (если оно передано). Правка не прерывается.
    */
-  render(items: readonly TodoItem[]): void;
+  render(items: readonly TodoItem[], now: Date): void;
+  /**
+   * Обновляет только подписи возраста по текущему времени: строки не перестраиваются,
+   * поэтому правка названия и перетаскивание не прерываются. Подпись меняется, только если текст изменился.
+   */
+  updateAges(now: Date): void;
   /** Задача, которой принадлежит нажатый элемент — кнопка отметки, текст или поля строки, — или null, если клик мимо строк задач. */
   itemFor(target: EventTarget | null): TodoItem | null;
   /** Какая кнопка действия строки — «Изменить» или «Удалить» — под целью события; null, если это не кнопка действия. */
@@ -71,7 +79,12 @@ export interface TodoView {
 interface ItemNodes {
   readonly li: HTMLLIElement;
   readonly button: HTMLButtonElement;
+  /** Блок текста: название и подпись возраста; поле правки заменяет в нём название. */
+  readonly body: HTMLSpanElement;
   readonly title: HTMLSpanElement;
+  /** Подпись возраста («Создана 2 часа назад»): иконка часов и текст; скрыта, если даты создания нет. */
+  readonly created: HTMLSpanElement;
+  readonly createdText: Text;
   readonly dragButton: HTMLButtonElement | null;
   readonly editButton: HTMLButtonElement;
   readonly deleteButton: HTMLButtonElement;
@@ -121,6 +134,16 @@ export function createTodoView(elements: TodoViewElements): TodoView {
     const title = doc.createElement('span');
     title.className = 'todo-title';
 
+    // Подпись возраста под названием: иконка часов и текст, который задаёт updateAges.
+    const created = doc.createElement('span');
+    created.className = 'todo-created';
+    const createdText = doc.createTextNode('');
+    created.append(createIcon(doc, 'clock'), createdText);
+
+    const body = doc.createElement('span');
+    body.className = 'todo-body';
+    body.append(title, created);
+
     // Рукоятка перетаскивания — только у невыполненной задачи: выполненные не переставляются.
     // Это кнопка действий (те же размер и видимость), первой в блоке действий.
     const dragButton = item.check
@@ -136,8 +159,8 @@ export function createTodoView(elements: TodoViewElements): TodoView {
     actions.className = 'todo-actions';
     actions.append(...(dragButton === null ? [] : [dragButton]), editButton, deleteButton);
 
-    li.append(button, title, actions);
-    return { li, button, title, dragButton, editButton, deleteButton, editInput: null };
+    li.append(button, body, actions);
+    return { li, button, body, title, created, createdText, dragButton, editButton, deleteButton, editInput: null };
   }
 
   function apply(nodes: ItemNodes, item: TodoItem): void {
@@ -149,7 +172,18 @@ export function createTodoView(elements: TodoViewElements): TodoView {
     }
   }
 
-  function render(items: readonly TodoItem[]): void {
+  /** Обновляет подписи возраста всех строк; без корректной даты создания подпись скрыта. */
+  function updateAges(now: Date): void {
+    for (const [item, nodes] of seen) {
+      const text = createdAgoText(item, now);
+      nodes.created.hidden = text === null;
+      if (text !== null && nodes.createdText.data !== text) {
+        nodes.createdText.data = text;
+      }
+    }
+  }
+
+  function render(items: readonly TodoItem[], now: Date): void {
     const keep = new Set(items);
     const next: HTMLLIElement[] = [];
 
@@ -173,6 +207,7 @@ export function createTodoView(elements: TodoViewElements): TodoView {
       }
     }
 
+    updateAges(now);
     list.append(...next);
     rendered = items;
     ordered = next;
@@ -238,6 +273,8 @@ export function createTodoView(elements: TodoViewElements): TodoView {
 
   return {
     render,
+
+    updateAges,
 
     itemFor(target) {
       if (!(target instanceof Element)) {

@@ -53,7 +53,8 @@ describe('createTodoApp', () => {
   let clock: FakeClock;
   let storageLoadMock: Mock<() => string | null>;
   let storageSaveMock: Mock<(text: string) => boolean>;
-  let viewRenderMock: Mock<(items: readonly TodoItem[]) => void>;
+  let viewRenderMock: Mock<(items: readonly TodoItem[], now: Date) => void>;
+  let viewUpdateAgesMock: Mock<(now: Date) => void>;
   let viewItemForMock: Mock<(target: EventTarget | null) => TodoItem | null>;
   let viewFocusCheckMock: Mock<(item: TodoItem) => void>;
   let viewSetStorageWarningMock: Mock<(visible: boolean) => void>;
@@ -67,6 +68,7 @@ describe('createTodoApp', () => {
   function makeDeps(overrides?: Partial<TodoAppDependencies>): TodoAppDependencies {
     const view: TodoView = {
       render: viewRenderMock,
+      updateAges: viewUpdateAgesMock,
       itemFor: viewItemForMock,
       focusCheck: viewFocusCheckMock,
       actionFor: () => null,
@@ -119,7 +121,8 @@ describe('createTodoApp', () => {
     clock = new FakeClock();
     storageLoadMock = vi.fn<() => string | null>().mockReturnValue(null);
     storageSaveMock = vi.fn<(text: string) => boolean>().mockReturnValue(true);
-    viewRenderMock = vi.fn<(items: readonly TodoItem[]) => void>();
+    viewRenderMock = vi.fn<(items: readonly TodoItem[], now: Date) => void>();
+    viewUpdateAgesMock = vi.fn<(now: Date) => void>();
     viewItemForMock = vi.fn<(target: EventTarget | null) => TodoItem | null>().mockReturnValue(null);
     viewFocusCheckMock = vi.fn<(item: TodoItem) => void>();
     viewSetStorageWarningMock = vi.fn<(visible: boolean) => void>();
@@ -164,14 +167,14 @@ describe('createTodoApp', () => {
   it('start() with nothing saved or unreadable storage renders an empty list', () => {
     app.start();
     expect(app.items()).toEqual([]);
-    expect(viewRenderMock).toHaveBeenCalledWith([]);
+    expect(viewRenderMock).toHaveBeenCalledWith([], expect.any(Date));
     app.stop();
 
     storageLoadMock.mockReturnValue('{not json');
     viewRenderMock.mockClear();
     app.start();
     expect(app.items()).toEqual([]);
-    expect(viewRenderMock).toHaveBeenCalledWith([]);
+    expect(viewRenderMock).toHaveBeenCalledWith([], expect.any(Date));
     expect(storageSaveMock).not.toHaveBeenCalled();
   });
 
@@ -193,7 +196,7 @@ describe('createTodoApp', () => {
     });
     expect(storageSaveMock).toHaveBeenCalledTimes(1);
     expect(savedItems()).toEqual(app.items());
-    expect(viewRenderMock).toHaveBeenLastCalledWith(app.items());
+    expect(viewRenderMock).toHaveBeenLastCalledWith(app.items(), expect.any(Date));
   });
 
   it('add button: empty or whitespace-only input adds nothing', () => {
@@ -244,7 +247,7 @@ describe('createTodoApp', () => {
     expect(app.items()[1]).toEqual({ ...first, check: true, dateEnd: NOW.toISOString() });
     expect(storageSaveMock).toHaveBeenCalledTimes(1);
     expect(savedItems()).toEqual(app.items());
-    expect(viewRenderMock).toHaveBeenLastCalledWith(app.items());
+    expect(viewRenderMock).toHaveBeenLastCalledWith(app.items(), expect.any(Date));
     expect(viewFocusCheckMock).not.toHaveBeenCalled();
   });
 
@@ -344,7 +347,7 @@ describe('createTodoApp', () => {
     expect(storageSaveMock).toHaveBeenCalledTimes(1);
     expect(storageSaveMock.mock.calls[0]?.[0]).toBe('[]');
     expect(viewRenderMock).toHaveBeenCalledTimes(1);
-    expect(viewRenderMock).toHaveBeenCalledWith([]);
+    expect(viewRenderMock).toHaveBeenCalledWith([], expect.any(Date));
     expect(viewSetStorageWarningMock).toHaveBeenLastCalledWith(false);
   });
 
@@ -494,7 +497,7 @@ describe('createTodoApp', () => {
     app.start();
 
     expect(app.items().map((item) => item.title)).toEqual(['Первая']);
-    expect(viewRenderMock).toHaveBeenLastCalledWith(app.items());
+    expect(viewRenderMock).toHaveBeenLastCalledWith(app.items(), expect.any(Date));
   });
 
   it('calling start() twice does not duplicate subscriptions', () => {
@@ -603,7 +606,8 @@ describe('createTodoApp: undo', () => {
   let clock: FakeClock;
   let storageLoadMock: Mock<() => string | null>;
   let storageSaveMock: Mock<(text: string) => boolean>;
-  let viewRenderMock: Mock<(items: readonly TodoItem[]) => void>;
+  let viewRenderMock: Mock<(items: readonly TodoItem[], now: Date) => void>;
+  let viewUpdateAgesMock: Mock<(now: Date) => void>;
   let viewItemForMock: Mock<(target: EventTarget | null) => TodoItem | null>;
   let confirmMock: Mock<(message: string) => boolean>;
   let input: HTMLInputElement;
@@ -620,6 +624,7 @@ describe('createTodoApp: undo', () => {
   function makeView(): TodoView {
     return {
       render: viewRenderMock,
+      updateAges: viewUpdateAgesMock,
       itemFor: viewItemForMock,
       focusCheck: () => undefined,
       actionFor: () => null,
@@ -679,7 +684,8 @@ describe('createTodoApp: undo', () => {
     clock = new FakeClock();
     storageLoadMock = vi.fn<() => string | null>().mockReturnValue(null);
     storageSaveMock = vi.fn<(text: string) => boolean>().mockReturnValue(true);
-    viewRenderMock = vi.fn<(items: readonly TodoItem[]) => void>();
+    viewRenderMock = vi.fn<(items: readonly TodoItem[], now: Date) => void>();
+    viewUpdateAgesMock = vi.fn<(now: Date) => void>();
     viewItemForMock = vi.fn<(target: EventTarget | null) => TodoItem | null>().mockReturnValue(null);
     confirmMock = vi.fn<(message: string) => boolean>().mockReturnValue(true);
     toastShow = vi.fn<(message: ToastMessage) => void>();
@@ -716,7 +722,7 @@ describe('createTodoApp: undo', () => {
 
     expect(app.items()).toEqual(before);
     expect(savedTitles()).toEqual(['Первая', 'Вторая']);
-    expect(viewRenderMock).toHaveBeenLastCalledWith(before);
+    expect(viewRenderMock).toHaveBeenLastCalledWith(before, expect.any(Date));
     expect(undo.canUndo()).toBe(false);
   });
 
@@ -791,6 +797,220 @@ describe('createTodoApp: undo', () => {
     } finally {
       daily.stop();
     }
+  });
+});
+
+describe('createTodoApp: подпись возраста', () => {
+  let clock: FakeClock;
+  let ticker: RecordingTicker;
+  let storageLoadMock: Mock<() => string | null>;
+  let storageSaveMock: Mock<(text: string) => boolean>;
+  let viewRenderMock: Mock<(items: readonly TodoItem[], now: Date) => void>;
+  let viewUpdateAgesMock: Mock<(now: Date) => void>;
+  let viewItemForMock: Mock<(target: EventTarget | null) => TodoItem | null>;
+  let viewFocusCheckMock: Mock<(item: TodoItem) => void>;
+  let viewSetStorageWarningMock: Mock<(visible: boolean) => void>;
+  let input: HTMLInputElement;
+  let addButton: HTMLButtonElement;
+  let list: HTMLElement;
+  let app: TodoApp;
+
+  class RecordingTicker implements Ticker {
+    lastCallback: (() => void) | null = null;
+    lastDelay: number | null = null;
+    cancelCalls = 0;
+
+    schedule(callback: () => void, delayMs: number) {
+      this.lastCallback = callback;
+      this.lastDelay = delayMs;
+    }
+
+    fire() {
+      const callback = this.lastCallback;
+      this.lastCallback = null;
+      callback?.();
+    }
+
+    cancel() {
+      this.cancelCalls++;
+      this.lastCallback = null;
+    }
+  }
+
+  function makeDeps(overrides?: Partial<TodoAppDependencies>): TodoAppDependencies {
+    const view: TodoView = {
+      render: viewRenderMock,
+      updateAges: viewUpdateAgesMock,
+      itemFor: viewItemForMock,
+      focusCheck: viewFocusCheckMock,
+      actionFor: () => null,
+      isTitle: () => false,
+      isEditing: () => false,
+      beginEdit: () => undefined,
+      endEdit: () => undefined,
+      onEdit: () => undefined,
+      onReorder: () => undefined,
+      setStorageWarning: viewSetStorageWarningMock,
+    };
+    return {
+      input,
+      addButton,
+      list,
+      storage: {
+        load: storageLoadMock,
+        save: storageSaveMock,
+      },
+      clock,
+      ticker,
+      view,
+      ...overrides,
+    };
+  }
+
+  beforeEach(() => {
+    document.body.innerHTML = '';
+    input = document.createElement('input');
+    addButton = document.createElement('button');
+    list = document.createElement('ul');
+    document.body.append(input, addButton, list);
+    clock = new FakeClock();
+    ticker = new RecordingTicker();
+    storageLoadMock = vi.fn<() => string | null>().mockReturnValue(null);
+    storageSaveMock = vi.fn<(text: string) => boolean>().mockReturnValue(true);
+    viewRenderMock = vi.fn<(items: readonly TodoItem[], now: Date) => void>();
+    viewUpdateAgesMock = vi.fn<(now: Date) => void>();
+    viewItemForMock = vi.fn<(target: EventTarget | null) => TodoItem | null>().mockReturnValue(null);
+    viewFocusCheckMock = vi.fn<(item: TodoItem) => void>();
+    viewSetStorageWarningMock = vi.fn<(visible: boolean) => void>();
+    app = createTodoApp(makeDeps());
+  });
+
+  afterEach(() => {
+    app.stop();
+    document.body.innerHTML = '';
+  });
+
+  it('render получает текущее время часов: после app.start() второй аргумент первого вызова viewRenderMock — дата, равная clock.now()', () => {
+    app.start();
+
+    expect(viewRenderMock).toHaveBeenCalledTimes(1);
+    const calledWith = viewRenderMock.mock.calls[0];
+    expect(calledWith?.[1]).not.toBeNull();
+    expect(calledWith?.[1]?.getTime()).toBe(clock.now().getTime());
+  });
+
+  it('без тикера всё работает как раньше (никаких ошибок, updateAges не вызывается после start)', () => {
+    app.start();
+
+    expect(viewUpdateAgesMock).not.toHaveBeenCalled();
+    app.stop();
+  });
+
+  it('задача создана за 30 с до NOW → после app.start() ticker.lastDelay === 30_100', () => {
+    const item = makeItem('Первая', 0.5); // 30 секунд назад
+    storageLoadMock.mockReturnValue(JSON.stringify([item]));
+
+    app.start();
+
+    expect(ticker.lastDelay).toBe(30_100);
+  });
+
+  it('новая задача добавляется через Enter в поле (dateStart = NOW) → ticker.lastDelay === 60_100', () => {
+    app.start();
+    storageSaveMock.mockClear();
+    ticker.cancelCalls = 0;
+    ticker.lastDelay = null;
+    ticker.lastCallback = null;
+
+    input.value = 'Новая задача';
+    input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+
+    expect(ticker.lastDelay).toBe(60_100);
+  });
+
+  it('пустой список → после start() ticker.lastCallback === null и ticker.cancelCalls === 1', () => {
+    app.start();
+
+    expect(ticker.lastCallback).toBeNull();
+    expect(ticker.cancelCalls).toBe(1);
+  });
+
+  it('две задачи: 30 с назад и 90 минут назад → lastDelay === 30_100; только задача 90 минут назад → 1_800_100', () => {
+    const item30s = makeItem('Быстрая', 0.5);
+    const item90m = makeItem('Медленная', 90);
+    storageLoadMock.mockReturnValue(JSON.stringify([item30s, item90m]));
+
+    app.start();
+
+    expect(ticker.lastDelay).toBe(30_100);
+
+    // Только задача 90 минут назад.
+    app.stop();
+    storageLoadMock.mockClear();
+    viewRenderMock.mockClear();
+    viewUpdateAgesMock.mockClear();
+    ticker.cancelCalls = 0;
+    ticker.lastDelay = null;
+    ticker.lastCallback = null;
+    storageLoadMock.mockReturnValue(JSON.stringify([item90m]));
+    app.start();
+
+    expect(ticker.lastDelay).toBe(1_800_100);
+  });
+
+  it('задача с некорректной dateStart ("") единственная → cancel, без schedule; некорректная + задача 30 с назад → 30_100', () => {
+    const badItem = { check: false, title: 'Плохая', dateStart: '', dateEnd: '' };
+    storageLoadMock.mockReturnValue(JSON.stringify([badItem]));
+
+    app.start();
+
+    expect(ticker.lastCallback).toBeNull();
+    expect(ticker.cancelCalls).toBe(1);
+
+    // Некорректная + хорошая.
+    app.stop();
+    storageLoadMock.mockClear();
+    viewRenderMock.mockClear();
+    viewUpdateAgesMock.mockClear();
+    ticker.cancelCalls = 0;
+    ticker.lastDelay = null;
+    ticker.lastCallback = null;
+    storageLoadMock.mockReturnValue(JSON.stringify([badItem, makeItem('Хорошая', 0.5)]));
+    app.start();
+
+    expect(ticker.lastDelay).toBe(30_100);
+  });
+
+  it('срабатывание по возрасту: задача добавлена (NOW), clock.current сдвинут на +1 минуту, ticker.fire() → viewUpdateAgesMock вызван один раз с датой, равной clock.now(); storageSaveMock НЕ вызывался; после fire ticker.lastDelay === 60_100; viewRenderMock не вызывался заново', () => {
+    const item = makeItem('Первая', 0); // NOW
+    storageLoadMock.mockReturnValue(JSON.stringify([item]));
+
+    app.start();
+    storageSaveMock.mockClear();
+    viewRenderMock.mockClear();
+    viewUpdateAgesMock.mockClear();
+
+    // Сдвигаем часы на +1 минуту.
+    clock.current = new Date(NOW.getTime() + 60_000);
+    ticker.fire();
+
+    expect(viewUpdateAgesMock).toHaveBeenCalledTimes(1);
+    expect(viewUpdateAgesMock).toHaveBeenCalledWith(clock.now());
+    expect(storageSaveMock).not.toHaveBeenCalled();
+    expect(viewRenderMock).not.toHaveBeenCalled();
+    expect(ticker.lastDelay).toBe(60_100);
+  });
+
+  it('app.stop() → ticker.cancelCalls увеличился на 1', () => {
+    const item = makeItem('Первая', 0);
+    storageLoadMock.mockReturnValue(JSON.stringify([item]));
+
+    app.start();
+    const cancelBefore = ticker.cancelCalls;
+
+    app.stop();
+
+    expect(ticker.cancelCalls).toBe(cancelBefore + 1);
   });
 });
 

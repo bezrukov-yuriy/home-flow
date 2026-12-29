@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { TodoView } from './todoView';
 import type { TodoViewElements } from './todoView';
 import { createTodoView } from './todoView';
-import { toggleTodo } from '../domain/todo';
+import { createdAgoText, toggleTodo } from '../domain/todo';
 import type { TodoItem } from '../domain/todo';
 
 const NOW = new Date(2026, 11, 15, 12, 0, 0);
@@ -45,7 +45,7 @@ describe('createTodoView', () => {
     const elements = makeElements();
     const view = createTodoView(elements);
 
-    view.render([makeItem('Первая'), makeItem('Вторая', 1)]);
+    view.render([makeItem('Первая'), makeItem('Вторая', 1)], NOW);
 
     expect(elements.list.children.length).toBe(2);
     const first = row(elements.list, 0);
@@ -65,10 +65,16 @@ describe('createTodoView', () => {
     expect(icon?.children.length).toBe(1);
     expect(first?.button?.getAttribute('aria-pressed')).toBe('false');
     expect(first?.button?.getAttribute('aria-label')).toBe('Выполнена');
-    expect(first?.title?.className).toBe('todo-title');
-    expect(first?.title?.textContent).toBe('Первая');
+    // Новая структура: li → [button.todo-check, span.todo-body, span.todo-actions];
+    // .todo-title внутри .todo-body.
+    expect(first?.li.children.length).toBe(3);
+    expect(first?.li.children[0]).toBe(first?.button);
+    const body = first?.li.children[1];
+    expect(body?.className).toBe('todo-body');
+    const titleSpan = body?.querySelector('.todo-title');
+    expect(titleSpan?.className).toBe('todo-title');
+    expect(titleSpan?.textContent).toBe('Первая');
     expect(second?.title?.textContent).toBe('Вторая');
-    expect(first?.li.firstChild).toBe(first?.button);
   });
 
   it('a finished task gets class "done" and aria-pressed="true"', () => {
@@ -78,7 +84,7 @@ describe('createTodoView', () => {
     const finished = toggleTodo([task], task, NOW);
     const done = finished?.item ?? task;
 
-    view.render([makeItem('Активная'), done]);
+    view.render([makeItem('Активная'), done], NOW);
 
     const last = row(elements.list, 1);
     expect(last?.li.className).toBe('todo done');
@@ -91,12 +97,12 @@ describe('createTodoView', () => {
     const view = createTodoView(elements);
     const first = makeItem('Первая');
     const second = makeItem('Вторая', 1);
-    view.render([first, second, makeItem('Третья', 2)]);
+    view.render([first, second, makeItem('Третья', 2)], NOW);
     const firstBefore = row(elements.list, 0)?.li;
     const secondBefore = row(elements.list, 1)?.li;
 
     const result = toggleTodo([first, second, makeItem('Третья', 2)], first, NOW);
-    view.render(result?.items ?? []);
+    view.render(result?.items ?? [], NOW);
 
     expect(result).not.toBeNull();
     expect(row(elements.list, 0)?.li).toBe(secondBefore);
@@ -111,14 +117,14 @@ describe('createTodoView', () => {
     const view = createTodoView(elements);
     const first = makeItem('Первая');
     const second = makeItem('Вторая', 1);
-    view.render([first, second]);
+    view.render([first, second], NOW);
     expect(elements.list.children.length).toBe(2);
 
-    view.render([second]);
+    view.render([second], NOW);
     expect(elements.list.children.length).toBe(1);
     expect(row(elements.list, 0)?.title?.textContent).toBe('Вторая');
 
-    view.render([]);
+    view.render([], NOW);
     expect(elements.list.children.length).toBe(0);
   });
 
@@ -127,13 +133,13 @@ describe('createTodoView', () => {
     const view = createTodoView(elements);
     expect(elements.clearButton.disabled).toBe(false);
 
-    view.render([makeItem('Первая')]);
+    view.render([makeItem('Первая')], NOW);
     expect(elements.clearButton.disabled).toBe(false);
 
-    view.render([]);
+    view.render([], NOW);
     expect(elements.clearButton.disabled).toBe(true);
 
-    view.render([makeItem('Вторая')]);
+    view.render([makeItem('Вторая')], NOW);
     expect(elements.clearButton.disabled).toBe(false);
   });
 
@@ -143,10 +149,10 @@ describe('createTodoView', () => {
     document.body.append(list, storageWarning);
     const view = createTodoView({ list, storageWarning });
 
-    view.render([makeItem('Зарядка')]);
+    view.render([makeItem('Зарядка')], NOW);
     expect(row(list, 0)?.title?.textContent).toBe('Зарядка');
 
-    view.render([]);
+    view.render([], NOW);
     expect(list.children.length).toBe(0);
   });
 
@@ -154,7 +160,7 @@ describe('createTodoView', () => {
     const elements = makeElements();
     const view = createTodoView(elements);
 
-    view.render([makeItem('<b>жирный</b>')]);
+    view.render([makeItem('<b>жирный</b>')], NOW);
 
     expect(elements.list.querySelector('b')).toBeNull();
     expect(row(elements.list, 0)?.title?.textContent).toBe('<b>жирный</b>');
@@ -165,7 +171,7 @@ describe('createTodoView', () => {
     const view = createTodoView(elements);
     const first = makeItem('Первая');
     const second = makeItem('Вторая', 1);
-    view.render([first, second]);
+    view.render([first, second], NOW);
 
     expect(view.itemFor(row(elements.list, 0)?.button ?? null)).toBe(first);
     expect(view.itemFor(row(elements.list, 0)?.title ?? null)).toBe(first);
@@ -177,7 +183,7 @@ describe('createTodoView', () => {
   it('itemFor returns null for a click outside the task rows', () => {
     const elements = makeElements();
     const view = createTodoView(elements);
-    view.render([makeItem('Первая')]);
+    view.render([makeItem('Первая')], NOW);
 
     expect(view.itemFor(elements.list)).toBeNull();
     expect(view.itemFor(document.body)).toBeNull();
@@ -189,10 +195,10 @@ describe('createTodoView', () => {
     const view = createTodoView(elements);
     const first = makeItem('Первая');
     const second = makeItem('Вторая', 1);
-    view.render([first, second]);
+    view.render([first, second], NOW);
 
     const result = toggleTodo([first, second], first, NOW);
-    view.render(result?.items ?? []);
+    view.render(result?.items ?? [], NOW);
 
     expect(view.itemFor(row(elements.list, 1)?.button ?? null)).toBe(result?.item);
     expect(view.itemFor(row(elements.list, 1)?.title ?? null)).toBe(result?.item);
@@ -204,7 +210,7 @@ describe('createTodoView', () => {
     const elements = makeElements();
     const view = createTodoView(elements);
     const second = makeItem('Вторая', 1);
-    view.render([makeItem('Первая'), second]);
+    view.render([makeItem('Первая'), second], NOW);
 
     view.focusCheck(second);
 
@@ -234,23 +240,23 @@ describe('createTodoView: empty state', () => {
     elements.list.after(emptyState);
     const view = createTodoView({ ...elements, emptyState });
 
-    view.render([]);
+    view.render([], NOW);
     expect(emptyState.hidden).toBe(false);
     // Сообщение — сосед списка: список остаётся пустым, его дети — только задачи.
     expect(elements.list.children.length).toBe(0);
     expect(elements.list.nextElementSibling).toBe(emptyState);
 
-    view.render([makeItem('Первая')]);
+    view.render([makeItem('Первая')], NOW);
     expect(emptyState.hidden).toBe(true);
 
-    view.render([]);
+    view.render([], NOW);
     expect(emptyState.hidden).toBe(false);
   });
 
   it('works without the empty-state element: the list is simply empty', () => {
     const view = createTodoView(makeElements());
 
-    expect(() => view.render([])).not.toThrow();
+    expect(() => view.render([], NOW)).not.toThrow();
     expect(document.querySelector('.empty-state')).toBeNull();
   });
 });
@@ -281,7 +287,7 @@ describe('createTodoView: row actions and editing', () => {
   beforeEach(() => {
     elements = makeElements();
     view = createTodoView(elements);
-    view.render([first, second]);
+    view.render([first, second], NOW);
   });
 
   afterEach(() => {
@@ -342,7 +348,7 @@ describe('createTodoView: row actions and editing', () => {
 
   it('the drag handle belongs to unfinished tasks only; a done task has no handle', () => {
     const doneTask = toggleTodo([first], first, NOW)?.item ?? first;
-    view.render([doneTask, second]);
+    view.render([doneTask, second], NOW);
 
     // Выполненная задача не переставляется: у её строки только «Изменить» и «Удалить».
     const doneRow = row(elements.list, 0)?.li;
@@ -365,7 +371,7 @@ describe('createTodoView: row actions and editing', () => {
 
   it('onReorder: ArrowDown on a handle and a pointer drag reach the listener through the controller', () => {
     const third = makeItem('Третья', 2);
-    view.render([first, second, third]);
+    view.render([first, second, third], NOW);
     const reorderListener = vi.fn<(item: TodoItem, before: TodoItem | null) => void>();
     view.onReorder(reorderListener);
 
@@ -403,7 +409,9 @@ describe('createTodoView: row actions and editing', () => {
     expect(input?.value).toBe('Первая');
     expect(input?.getAttribute('aria-label')).toBe('Название задачи');
     expect(elements.list.children[0]?.querySelector('.todo-title')).toBeNull();
-    expect(elements.list.children[0]?.children[1]).toBe(input);
+    // .todo-body — второй ребёнок li; input внутри него вместо .todo-title.
+    const body = elements.list.children[0]?.querySelector('.todo-body');
+    expect(body?.querySelector('input.todo-edit')).toBe(input);
     expect(document.activeElement).toBe(input);
   });
 
@@ -423,7 +431,9 @@ describe('createTodoView: row actions and editing', () => {
     expect(listener).toHaveBeenCalledWith(first, 'Новое название');
     expect(view.isEditing()).toBe(false);
     expect(editInput(0)).toBeNull();
-    expect(elements.list.children[0]?.children[1]?.className).toBe('todo-title');
+    // После Enter: .todo-body — второй ребёнок li, внутри него .todo-title.
+    const body = elements.list.children[0]?.querySelector('.todo-body');
+    expect(body?.querySelector('.todo-title')?.className).toBe('todo-title');
     expect(document.activeElement).toBe(row(elements.list, 0)?.button);
   });
 
@@ -508,9 +518,9 @@ describe('createTodoView: row actions and editing', () => {
     }
     input.value = 'Недописанное';
 
-    view.render([first, second]);
-    view.render([second, first]);
-    view.render([first, second]);
+    view.render([first, second], NOW);
+    view.render([second, first], NOW);
+    view.render([first, second], NOW);
 
     expect(view.isEditing()).toBe(true);
     expect(editInput(0)).toBe(input);
@@ -527,7 +537,7 @@ describe('createTodoView: row actions and editing', () => {
     }
     input.value = 'Не сохранится';
 
-    view.render([second]);
+    view.render([second], NOW);
 
     expect(view.isEditing()).toBe(false);
     expect(listener).not.toHaveBeenCalled();
@@ -556,5 +566,150 @@ describe('createTodoView: row actions and editing', () => {
     view.beginEdit(makeItem('Нет в списке'));
 
     expect(view.isEditing()).toBe(false);
+  });
+});
+
+describe('createTodoView: подпись возраста', () => {
+  afterEach(() => {
+    document.body.innerHTML = '';
+  });
+
+  it('структура: span.todo-created внутри .todo-body сразу после .todo-title; внутри подписи svg.icon с data-icon="clock" и aria-hidden="true", текст равен createdAgoText(item, NOW); атрибута hidden нет', () => {
+    const elements = makeElements();
+    const view = createTodoView(elements);
+    const item = makeItem('Первая');
+    view.render([item], NOW);
+
+    const li = elements.list.children[0] as HTMLElement;
+    const body = li.querySelector('.todo-body');
+    expect(body).not.toBeNull();
+    const title = body?.querySelector('.todo-title');
+    expect(title).not.toBeNull();
+    const created = body?.querySelector('.todo-created');
+    expect(created).not.toBeNull();
+    // .todo-created идёт сразу после .todo-title внутри .todo-body.
+    expect(body?.children[0]).toBe(title);
+    expect(body?.children[1]).toBe(created);
+
+    const icon = created?.querySelector('svg.icon');
+    expect(icon).not.toBeNull();
+    expect(icon?.getAttribute('data-icon')).toBe('clock');
+    expect(icon?.getAttribute('aria-hidden')).toBe('true');
+
+    const expectedText = createdAgoText(item, NOW);
+    expect(created?.textContent).toBe(expectedText);
+    expect((created as HTMLSpanElement | null)?.hidden).toBe(false);
+  });
+
+  it('возраст: makeItem("Задача", 5) → "Создана 5 минут назад"; задача созданная 3 часа назад → "Создана 3 часа назад"; 2 суток назад → "Создана 2 дня назад"', () => {
+    const elements = makeElements();
+    const view = createTodoView(elements);
+
+    const item5 = makeItem('Задача', 5);
+    const item3h = makeItem('Три часа', 180);
+    const item2d = makeItem('Два дня', 2 * 24 * 60);
+    view.render([item5, item3h, item2d], NOW);
+
+    const lines = [...elements.list.querySelectorAll<HTMLLIElement>('.todo')];
+    expect(lines[0]?.querySelector('.todo-created')?.textContent).toBe('Создана 5 минут назад');
+    expect(lines[1]?.querySelector('.todo-created')?.textContent).toBe('Создана 3 часа назад');
+    expect(lines[2]?.querySelector('.todo-created')?.textContent).toBe('Создана 2 дня назад');
+  });
+
+  it('некорректная dateStart ("" и "не дата") → created.hidden === true, текст пустой, иконка при этом остаётся в DOM', () => {
+    const elements = makeElements();
+    const view = createTodoView(elements);
+
+    const emptyDate = { check: false, title: 'Пустая дата', dateStart: '', dateEnd: '' };
+    const badDate = { check: false, title: 'Битая дата', dateStart: 'не дата', dateEnd: '' };
+    view.render([emptyDate, badDate], NOW);
+
+    const lines = [...elements.list.querySelectorAll<HTMLLIElement>('.todo')];
+    const created0 = lines[0]?.querySelector('.todo-created') as HTMLSpanElement | null;
+    const created1 = lines[1]?.querySelector('.todo-created') as HTMLSpanElement | null;
+    expect(created0?.hidden).toBe(true);
+    expect(created0?.textContent).toBe('');
+    expect(created0?.querySelector('svg')).not.toBeNull();
+    expect(created1?.hidden).toBe(true);
+    expect(created1?.textContent).toBe('');
+    expect(created1?.querySelector('svg')).not.toBeNull();
+  });
+
+  it('updateAges(now): после render текст "Создана только что"; запомнить ссылки на li и на .todo-created; вызвать updateAges(new Date(NOW.getTime() + 5 * 60_000)) → текст "Создана 5 минут назад", ссылки те же (строки не перестроены), порядок детей li тот же', () => {
+    const elements = makeElements();
+    const view = createTodoView(elements);
+    const item = makeItem('Первая');
+    view.render([item], NOW);
+
+    const li = elements.list.children[0] as HTMLElement;
+    const created = li.querySelector('.todo-created') as HTMLSpanElement;
+    expect(created.textContent).toBe('Создана только что');
+
+    const later = new Date(NOW.getTime() + 5 * 60_000);
+    view.updateAges(later);
+
+    expect(created.textContent).toBe('Создана 5 минут назад');
+    // Та же строка и та же ячейка .todo-created.
+    expect(elements.list.children[0]).toBe(li);
+    expect(li.querySelector('.todo-created')).toBe(created);
+    // Порядок детей тот же.
+    expect(li.children.length).toBe(3);
+  });
+
+  it('updateAges не прерывает правку: beginEdit(item), затем view.updateAges(...) → input.todo-edit по-прежнему в DOM вместо названия, подпись на месте', () => {
+    const elements = makeElements();
+    const view = createTodoView(elements);
+    const item = makeItem('Первая');
+    view.render([item], NOW);
+
+    view.beginEdit(item);
+    const input = elements.list.children[0]?.querySelector<HTMLInputElement>('.todo-edit');
+    expect(input).not.toBeNull();
+
+    const later = new Date(NOW.getTime() + 5 * 60_000);
+    view.updateAges(later);
+
+    // Правка не прервана.
+    expect(view.isEditing()).toBe(true);
+    expect(elements.list.children[0]?.querySelector('.todo-edit')).toBe(input);
+    // Подпись на месте.
+    const body = elements.list.children[0]?.querySelector('.todo-body');
+    const created = body?.querySelector('.todo-created');
+    expect(created?.textContent).toBe('Создана 5 минут назад');
+  });
+
+  it('itemFor(spanTodoCreated) возвращает задачу строки; isTitle(spanTodoCreated) → false', () => {
+    const elements = makeElements();
+    const view = createTodoView(elements);
+    const item = makeItem('Первая');
+    view.render([item], NOW);
+
+    const li = elements.list.children[0] as HTMLElement;
+    const body = li.querySelector('.todo-body') as HTMLElement;
+    const created = body.querySelector('.todo-created') as HTMLElement;
+
+    expect(view.itemFor(created)).toBe(item);
+    expect(view.isTitle(created)).toBe(false);
+  });
+
+  it('updateAges после того, как строка удалена (render без неё) не бросает и не влияет на остальные', () => {
+    const elements = makeElements();
+    const view = createTodoView(elements);
+    const first = makeItem('Первая');
+    const second = makeItem('Вторая');
+    view.render([first, second], NOW);
+
+    const secondLi = elements.list.children[1] as HTMLElement;
+    const secondCreated = secondLi.querySelector('.todo-created') as HTMLElement;
+
+    // Удаляем первую задачу из рендера.
+    view.render([second], NOW);
+
+    // updateAges без первой задачи — не бросает.
+    expect(() => view.updateAges(NOW)).not.toThrow();
+    // Вторая задача обновлена.
+    expect(secondCreated.textContent).toBe('Создана только что');
+    // Первая строка удалена из DOM.
+    expect(elements.list.children.length).toBe(1);
   });
 });
