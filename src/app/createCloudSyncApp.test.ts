@@ -423,7 +423,7 @@ describe('createCloudSyncApp', () => {
       statusIs('synced');
     });
 
-    it('askConflict receives info with sections and localModifiedAt: newer is cloud when cloud updatedAt is later', async () => {
+    it('askConflict receives info with differing sections only and localModifiedAt: newer is cloud when cloud updatedAt is later', async () => {
       seed(LOCAL_DATA);
       const sections = KEYS.map((key) => ({ key, label: key }));
       // Cloud updatedAt is more recent (1 мин назад), localModifiedAt is 2 мин назад → cloud is newer
@@ -438,10 +438,11 @@ describe('createCloudSyncApp', () => {
       expect(info).not.toBeUndefined();
       if (info !== undefined) {
         expect(info.newer).toBe('cloud');
-        expect(info.sections.length).toBe(KEYS.length);
+        // Расписание и задачи различаются; ежедневные задачи и покупки равны — их в описании нет.
+        expect(info.sections.map((diff) => diff.key)).toEqual(['day-schedule', 'todo-list']);
         for (const diff of info.sections) {
-          expect(typeof diff.label).toBe('string');
-          expect(typeof diff.changed).toBe('boolean');
+          expect(diff.label).toBe(diff.key);
+          expect(diff.changed).toBe(true);
         }
       }
     });

@@ -367,14 +367,14 @@ export function createAuthView(elements: AuthViewElements): AuthView {
   }
 
   /**
-   * Строит строку раздела в списке конфликтов: название, число записей этой стороны;
-   * у изменившегося раздела — пометка «отличается» и список отличий по строке на запись
+   * Строит строку отличающегося раздела в списке конфликтов: название, число записей
+   * этой стороны, пометка «отличается» и список отличий по строке на запись
    * (sectionDifferenceLines) — все, без сокращения; когда видимых отличий нет, — общее
-   * пояснение.
+   * пояснение. Равные разделы в окно не попадают: описание конфликта их не содержит.
    */
   function buildSectionRow(diff: SectionDifference, side: DiffSide): HTMLLIElement {
     const li = document.createElement('li');
-    li.className = 'auth-side-section' + (diff.changed ? ' auth-side-section-changed' : '');
+    li.className = 'auth-side-section auth-side-section-changed';
 
     const name = document.createElement('span');
     name.className = 'auth-side-section-name';
@@ -385,10 +385,6 @@ export function createAuthView(elements: AuthViewElements): AuthView {
     count.className = 'auth-side-section-count';
     count.textContent = String(side === 'local' ? diff.localCount : diff.cloudCount);
     li.append(count);
-
-    if (!diff.changed) {
-      return li;
-    }
 
     const note = document.createElement('span');
     note.className = 'auth-side-section-note';

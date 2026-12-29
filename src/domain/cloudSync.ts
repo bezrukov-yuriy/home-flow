@@ -131,7 +131,10 @@ export interface SyncConflictInfo {
   readonly localTime: string;
   /** То же для облака. */
   readonly cloudTime: string;
-  /** Отличия по разделам — в порядке sections. */
+  /**
+   * Отличия по разделам — только те, значения которых различаются по смыслу (`changed`),
+   * в порядке sections; равные разделы в описание не попадают — окну сравнения их показывать нечего.
+   */
   readonly sections: readonly SectionDifference[];
 }
 
@@ -146,7 +149,8 @@ export function parseTimestamp(text: string | null | undefined): number | null {
 
 /**
  * Формирует описание конфликта синхронизации: время изменения каждой стороны,
- * какая сторона свежее, и различия по разделам.
+ * какая сторона свежее, и различия по разделам — только отличающиеся разделы:
+ * вопрос задан потому, что данные различаются, и окно показывает, где именно.
  */
 export function describeSyncConflict(
   _keys: readonly string[],
@@ -175,7 +179,7 @@ export function describeSyncConflict(
     ? 'Время изменения неизвестно'
     : `Изменены ${formatAgo(now, new Date(cloudModifiedAt))}`;
 
-  const sectionDiffs = diffSections(sections, local, cloud);
+  const sectionDiffs = diffSections(sections, local, cloud).filter((diff) => diff.changed);
 
   return {
     localModifiedAt,

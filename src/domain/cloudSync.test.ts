@@ -269,21 +269,81 @@ describe('describeSyncConflict', () => {
     expect(info.cloudTime).toBe('Время изменения неизвестно');
   });
 
-  it('sections come from diffSections when tasks differ', () => {
+  it('sections hold only the sections that differ, in the order of sections', () => {
     const now = new Date(2026, 11, 15, 12, 10, 0);
     const info = describeSyncConflict(
       KEYS,
       SECTIONS,
       local(['day-schedule', SCHEDULE], ['todo-list', TODOS]),
-      cloudMap(['day-schedule', OTHER_SCHEDULE], ['todo-list', '[]']),
+      cloudMap(['day-schedule', SCHEDULE], ['todo-list', '[]']),
       now.getTime(),
       new Date(now.getTime()).toISOString(),
       now,
     );
 
-    expect(info.sections.length).toBe(2);
-    // todo-list differs: local has data, cloud has empty.
-    const section = info.sections[1];
-    expect(section?.changed).toBe(true);
+    // Расписание совпадает — его в описании нет; задачи отличаются: в браузере есть данные, в облаке пусто.
+    expect(info.sections.map((section) => section.key)).toEqual(['todo-list']);
+    expect(info.sections[0]?.changed).toBe(true);
+  });
+
+  it('a section that differs only in form (empty text, null, empty array) is not a difference', () => {
+    const now = new Date(2026, 11, 15, 12, 10, 0);
+    const info = describeSyncConflict(
+      KEYS,
+      SECTIONS,
+      local(['day-schedule', SCHEDULE], ['todo-list', null]),
+      cloudMap(['day-schedule', SCHEDULE], ['todo-list', '[]']),
+      null,
+      null,
+      now,
+    );
+
+    expect(info.sections).toEqual([]);
+  });
+
+  it('a section that differs only in record order or dates stays a difference', () => {
+    const now = new Date(2026, 11, 15, 12, 10, 0);
+    const todos = [
+      { check: false, title: 'a', dateStart: '2026-12-15T09:00:00.000Z', dateEnd: '' },
+      { check: false, title: 'b', dateStart: '2026-12-15T09:00:00.000Z', dateEnd: '' },
+    ];
+    const info = describeSyncConflict(
+      KEYS,
+      SECTIONS,
+      local(['day-schedule', SCHEDULE], ['todo-list', JSON.stringify(todos)]),
+      cloudMap(['day-schedule', SCHEDULE], ['todo-list', JSON.stringify([...todos].reverse())]),
+      null,
+      null,
+      now,
+    );
+
+    expect(info.sections.map((section) => section.key)).toEqual(['todo-list']);
+    expect(info.sections[0]?.localOnly).toEqual([]);
+    expect(info.sections[0]?.cloudOnly).toEqual([]);
+    expect(info.sections[0]?.changedItems).toEqual([]);
+  });
+
+  it('the order of differences follows sections, not which side changed', () => {
+    const now = new Date(2026, 11, 15, 12, 10, 0);
+    const sections: ConfigSection[] = [
+      { key: 'day-schedule', label: 'Расписание' },
+      { key: 'todo-list', label: 'Задачи' },
+      { key: 'daily-list', label: 'Ежедневные задачи' },
+    ];
+    const info = describeSyncConflict(
+      ['day-schedule', 'todo-list', 'daily-list'],
+      sections,
+      local(['day-schedule', SCHEDULE], ['todo-list', '[]'], ['daily-list', TODOS]),
+      // Ежедневных задач в облаке нет вовсе — отсутствующий ключ читается как null.
+      cloudMap(['day-schedule', OTHER_SCHEDULE], ['todo-list', '[]']),
+      null,
+      null,
+      now,
+    );
+
+    expect(info.sections.map((section) => [section.key, section.label])).toEqual([
+      ['day-schedule', 'Расписание'],
+      ['daily-list', 'Ежедневные задачи'],
+    ]);
   });
 });

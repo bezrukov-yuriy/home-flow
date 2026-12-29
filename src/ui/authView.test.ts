@@ -1143,7 +1143,7 @@ describe('createAuthView', () => {
       return [...row.querySelectorAll('.auth-side-diff')].map((line) => line.textContent);
     }
 
-    it('section rows show labels, counts, changed flag, note and every differing record as a line', async () => {
+    it('section rows show labels, counts, note and every differing record as a line; an equal section has no row', async () => {
       const now = new Date(2026, 11, 22, 12, 0, 0);
       // Local has three records the cloud lacks; the cloud has four the browser lacks —
       // more than three, and all of them are listed.
@@ -1173,7 +1173,8 @@ describe('createAuthView', () => {
       ]);
 
       // Карточка облака — свои записи, без сокращения: четыре, а не три и «и ещё 1»
-      const cloudRow = notNull(field('auth-side-cloud-sections').querySelectorAll('.auth-side-section')[0] as HTMLElement | null);
+      const cloudSectionRows = field('auth-side-cloud-sections').querySelectorAll('.auth-side-section');
+      const cloudRow = notNull(cloudSectionRows[0] as HTMLElement | null);
       expect(cloudRow.querySelector('.auth-side-section-count')?.textContent).toBe('9');
       expect(diffLines('cloud')).toEqual([
         '«extra1» — только здесь',
@@ -1182,12 +1183,60 @@ describe('createAuthView', () => {
         '«extra4» — только здесь',
       ]);
 
-      // Не изменившийся раздел: без пометки и без строк отличий
-      const sameRow = notNull(localSectionRows[1] as HTMLElement | null);
-      expect(sameRow.classList.contains('auth-side-section-changed')).toBe(false);
-      expect(sameRow.querySelector('.auth-side-section-note')).toBeNull();
-      expect(sameRow.querySelector('.auth-side-diffs')).toBeNull();
-      expect(sameRow.querySelector('.auth-side-section-count')?.textContent).toBe('0');
+      // Раздел с одинаковыми данными («Задачи») не показывается ни на одной карточке
+      expect(localSectionRows.length).toBe(1);
+      expect(cloudSectionRows.length).toBe(1);
+      expect(field('auth-side-local-sections').textContent).not.toContain('Задачи');
+      expect(field('auth-side-cloud-sections').textContent).not.toContain('Задачи');
+
+      dialog.close();
+      await q;
+    });
+
+    it('only differing sections are listed, in the order of sections, on both cards', async () => {
+      const now = new Date(2026, 11, 22, 12, 0, 0);
+      // Расписание и покупки равны; различаются задачи (по записи) и ежедневные задачи (пусто там / есть здесь).
+      const local = new Map<string, string>([
+        ['day-schedule', '[{"icon":"🌅","title":"встать","time":"09:00"}]'],
+        ['todo-list', '[{"check":true,"title":"Позвонить маме"}]'],
+        ['daily-list', '[{"check":false,"title":"Зарядка"}]'],
+        ['shopping-list', '[{"name":"огурцы","count":2,"unit":"кг","check":false}]'],
+      ]);
+      const cloud = new Map<string, string>([
+        ['day-schedule', '[{"icon":"🌅","title":"встать","time":"09:00"}]'],
+        ['todo-list', '[{"check":false,"title":"Позвонить маме"}]'],
+        ['daily-list', '[]'],
+        ['shopping-list', '[{"name":"огурцы","count":2,"unit":"кг","check":false}]'],
+      ]);
+      const sections = [
+        { key: 'day-schedule', label: 'Расписание' },
+        { key: 'todo-list', label: 'Задачи' },
+        { key: 'daily-list', label: 'Ежедневные задачи' },
+        { key: 'shopping-list', label: 'Покупки' },
+      ];
+
+      const info = describeSyncConflict([], sections, local, cloud, null, null, now);
+      const q = view.askConflict(info);
+
+      function names(side: 'local' | 'cloud'): string[] {
+        return [...field(`auth-side-${side}-sections`).querySelectorAll('.auth-side-section-name')]
+          .map((name) => name.textContent);
+      }
+      expect(names('local')).toEqual(['Задачи', 'Ежедневные задачи']);
+      expect(names('cloud')).toEqual(['Задачи', 'Ежедневные задачи']);
+      // Каждая показанная строка — изменившийся раздел: с пометкой и списком отличий
+      for (const side of ['local', 'cloud'] as const) {
+        const rows = [...field(`auth-side-${side}-sections`).querySelectorAll('.auth-side-section')];
+        for (const row of rows) {
+          expect(row.classList.contains('auth-side-section-changed')).toBe(true);
+          expect(row.querySelector('.auth-side-section-note')?.textContent).toBe('отличается');
+          expect(row.querySelector('.auth-side-diffs')).not.toBeNull();
+        }
+      }
+      expect(diffLines('local', 0)).toEqual(['«Позвонить маме» — в браузере выполнена, в облаке не выполнена']);
+      expect(diffLines('local', 1)).toEqual(['«Зарядка» — только здесь']);
+      // На стороне облака сказать нечего — строка получает общее пояснение, а не пустой список
+      expect(diffLines('cloud', 1)).toEqual([NO_VISIBLE_DIFFERENCE]);
 
       dialog.close();
       await q;
