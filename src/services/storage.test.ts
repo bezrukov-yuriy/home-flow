@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { HiddenTabsStorage, HistoryStorage, KeyValueStorage, ScheduleStorage, ShoppingStorage, TabStorage, TodoStorage } from './storage';
+import type { HiddenTabsStorage, HistoryStorage, KeyValueStorage, ScheduleStorage, ShoppingStorage, SyncAnchorStorage, TabStorage, TodoStorage } from './storage';
 import {
   createHiddenTabsStorage,
   createHistoryStorage,
@@ -7,6 +7,7 @@ import {
   createScheduleStorage,
   createShoppingStorage,
   createStorageChanges,
+  createSyncAnchorStorage,
   createTabStorage,
   createTodoStorage,
   createTrackedStorage,
@@ -202,6 +203,31 @@ describe('createHistoryStorage', () => {
 
   it('getStorage that throws → load returns null and save returns false', () => {
     const broken = createHistoryStorage('data-history', () => {
+      throw new Error('blocked');
+    });
+    expect(broken.load()).toBeNull();
+    expect(broken.save('{}')).toBe(false);
+  });
+});
+
+describe('createSyncAnchorStorage', () => {
+  it('saves then loads the same JSON text under the given key', () => {
+    const mem = createMemoryStorage();
+    const storage: SyncAnchorStorage = createSyncAnchorStorage('cloud-sync-anchor', () => mem);
+    const text = JSON.stringify({ userId: 'user-alice', cloudUpdatedAt: 'v1', values: { 'todo-list': '[]' } });
+
+    expect(storage.save(text)).toBe(true);
+    expect(storage.load()).toBe(text);
+    expect(mem.getItem('cloud-sync-anchor')).toBe(text);
+    expect(createTodoStorage('todo-list', () => mem).load()).toBeNull();
+  });
+
+  it('a fresh storage yields null from load', () => {
+    expect(createSyncAnchorStorage('cloud-sync-anchor', () => createMemoryStorage()).load()).toBeNull();
+  });
+
+  it('getStorage that throws → load returns null and save returns false', () => {
+    const broken = createSyncAnchorStorage('cloud-sync-anchor', () => {
       throw new Error('blocked');
     });
     expect(broken.load()).toBeNull();

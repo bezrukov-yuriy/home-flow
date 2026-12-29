@@ -1,4 +1,13 @@
-import { describeSyncConflict, resolveSyncConflict, SERVER_UNAVAILABLE_MESSAGE, syncErrorMessage } from '../domain/cloudSync';
+import {
+  parseSyncAnchor,
+  resolveSyncByAnchor,
+  serializeSyncAnchor,
+  describeSyncConflict,
+  resolveSyncConflict,
+  SERVER_UNAVAILABLE_MESSAGE,
+  syncErrorMessage,
+} from '../domain/cloudSync';
+import type { SyncAnchor } from '../domain/cloudSync';
 import { isServerUnavailable } from '../domain/serviceError';
 import { buildConfigObject, readConfigValues } from '../domain/config';
 import type { ConfigSection } from '../domain/dataOverview';
@@ -6,7 +15,7 @@ import type { AuthEvent, AuthUser, ServiceError, SyncStatus } from '../domain/ty
 import type { AuthService } from '../services/authService';
 import type { Clock } from '../services/clock';
 import type { CloudConfigService } from '../services/cloudConfigService';
-import type { KeyValueStorage, StorageChanges } from '../services/storage';
+import type { KeyValueStorage, StorageChanges, SyncAnchorStorage } from '../services/storage';
 import type { Ticker } from '../services/ticker';
 import type { CloudSyncView } from '../ui/cloudSyncView';
 import type { ServerNoticeView } from '../ui/serverNoticeView';
@@ -59,6 +68,12 @@ export interface CloudSyncAppDependencies {
   readonly sections?: readonly ConfigSection[];
   /** Момент последнего изменения данных браузера в миллисекундах или null — неизвестен. */
   readonly localModifiedAt?: () => number | null;
+  /**
+   * След прошлой сверки (domain/cloudSync.ts, SyncAnchor): с какой версией облака данные
+   * браузера совпадали в последний раз. По нему расхождение, где изменилась только одна
+   * сторона, решается без вопроса; без хранилища каждое расхождение решает пользователь.
+   */
+  readonly anchor?: SyncAnchorStorage;
 }
 
 /** Приложение облачной синхронизации. */
@@ -77,7 +92,10 @@ export interface CloudSyncApp {
  * вопрос пользователю и индикатор — CloudSyncView.
  *
  * После входа данные браузера сверяются с облаком (resolveSyncConflict): пустая сторона заполняется
- * данными непустой, при расхождении выбирает пользователь. Вход — событие входа или восстановленная
+ * данными непустой, при расхождении выбирает пользователь — кроме случая, когда с прошлой сверки
+ * изменилась только одна сторона: его решает след сверки (resolveSyncByAnchor) без вопроса.
+ * После каждой успешной сверки — загрузки, совпадения или сохранения — след обновляется: версия
+ * облака и снимок данных браузера на этот момент. Вход — событие входа или восстановленная
  * после запуска сессия: без сети при старте она не восстановилась, а обновление токена SDK присылает,
  * когда сеть появляется. Сервер, недоступный при запуске, сообщает о себе тем же событием того же
  * пользователя: неудачные сверка или сохранение повторяются сами. Дальше каждая запись в хранилище
@@ -143,12 +161,39 @@ export function createCloudSyncApp(deps: CloudSyncAppDependencies): CloudSyncApp
     show('idle');
   }
 
+  /** Значения снимка хранилища текстом: null (по ключу ничего не сохранено) — пустой строкой. */
+  function snapshotValues(stored: ReadonlyMap<string, string | null>): Map<string, string> {
+    return new Map(Array.from(stored, ([key, text]) => [key, text ?? ''] as const));
+  }
+
+  /**
+   * Запоминает сверку (след): данные values пользователя userId совпадают с версией облака
+   * cloudUpdatedAt. Без версии облака след остаётся прежним — сверка была не с чем сравнивать.
+   * Неудачная запись ничего не ломает: следующая сверка спросит пользователя.
+   */
+  function rememberSync(userId: string, cloudUpdatedAt: string | null, values: ReadonlyMap<string, string>): void {
+    if (deps.anchor === undefined || cloudUpdatedAt === null) {
+      return;
+    }
+    deps.anchor.save(serializeSyncAnchor({ userId, cloudUpdatedAt, values }));
+  }
+
+  /** След сверки этого пользователя или null: хранилища нет, след не читается или он другого пользователя. */
+  function readAnchor(userId: string): SyncAnchor | null {
+    if (deps.anchor === undefined) {
+      return null;
+    }
+    const anchor = parseSyncAnchor(deps.anchor.load());
+    return anchor !== null && anchor.userId === userId ? anchor : null;
+  }
+
   /** Сохраняет снимок данных браузера в облако. */
   async function save(): Promise<void> {
     if (!started || user === null || !ready || saving) {
       return;
     }
     const current = session;
+    const userId = user.id;
     const stored = deps.storage.readAll(deps.keys);
     if (stored === null) {
       dirty = true;
@@ -159,7 +204,12 @@ export function createCloudSyncApp(deps: CloudSyncAppDependencies): CloudSyncApp
     saving = true;
     dirty = false;
     show('syncing');
-    const result = await deps.cloud.saveUserConfig(user.id, buildConfigObject(stored, deps.clock.now()));
+    const result = await deps.cloud.saveUserConfig(userId, buildConfigObject(stored, deps.clock.now()));
+    // Запрос удался — облако хранит ровно отправленный снимок. След фиксируется и тогда, когда сеанс
+    // уже сменился: следующая сверка этого пользователя должна знать версию облака.
+    if (result.ok) {
+      rememberSync(userId, result.updatedAt, snapshotValues(stored));
+    }
     if (!started || current !== session) {
       return;
     }
@@ -227,16 +277,24 @@ export function createCloudSyncApp(deps: CloudSyncAppDependencies): CloudSyncApp
     const cloudValues = cloud === null ? null : cloud.values;
     let action = resolveSyncConflict(deps.keys, local, cloudValues);
     if (action === 'ask') {
-      // Строим описание конфликта: время изменения, какая сторона свежее и что отличается.
-      const sections = deps.sections ?? deps.keys.map((key) => ({ key, label: key }));
-      const cloudVals = cloudValues ?? new Map<string, string>();
-      const info = describeSyncConflict(deps.keys, sections, local, cloudVals,
-        deps.localModifiedAt?.() ?? null, fetched.updatedAt, deps.clock.now());
-      const choice = await deps.view.askConflict(info);
-      if (!started || current !== session) {
-        return;
+      // Изменилась только одна сторона с прошлой сверки — решает след: облако не менялось → upload,
+      // данные браузера не менялись → download. Иначе — вопрос пользователю.
+      const anchor = readAnchor(signedIn.id);
+      const automatic = anchor === null ? null : resolveSyncByAnchor(deps.keys, local, anchor, fetched.updatedAt);
+      if (automatic !== null) {
+        action = automatic;
+      } else {
+        // Строим описание конфликта: время изменения, какая сторона свежее и что отличается.
+        const sections = deps.sections ?? deps.keys.map((key) => ({ key, label: key }));
+        const cloudVals = cloudValues ?? new Map<string, string>();
+        const info = describeSyncConflict(deps.keys, sections, local, cloudVals,
+          deps.localModifiedAt?.() ?? null, fetched.updatedAt, deps.clock.now());
+        const choice = await deps.view.askConflict(info);
+        if (!started || current !== session) {
+          return;
+        }
+        action = choice === null ? 'none' : choice === 'cloud' ? 'download' : 'upload';
       }
-      action = choice === null ? 'none' : choice === 'cloud' ? 'download' : 'upload';
     }
 
     ready = true;
@@ -247,6 +305,10 @@ export function createCloudSyncApp(deps: CloudSyncAppDependencies): CloudSyncApp
     }
     show('idle');
     if (action === 'none' || cloudValues === null) {
+      // Данные совпадают: след — эта версия облака.
+      if (action === 'none' && cloudValues !== null) {
+        rememberSync(signedIn.id, fetched.updatedAt, cloudValues);
+      }
       return;
     }
 
@@ -258,6 +320,7 @@ export function createCloudSyncApp(deps: CloudSyncAppDependencies): CloudSyncApp
       show('error', CLOUD_SYNC_MESSAGES.notWritten);
       return;
     }
+    rememberSync(signedIn.id, fetched.updatedAt, cloudValues);
     deps.onApplied();
   }
 

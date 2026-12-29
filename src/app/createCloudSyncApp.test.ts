@@ -2,16 +2,16 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Mock } from 'vitest';
 import type { CloudSyncApp, CloudSyncAppDependencies } from './createCloudSyncApp';
 import { CLOUD_SYNC_DELAY_MS, CLOUD_SYNC_MESSAGES, createCloudSyncApp } from './createCloudSyncApp';
-import { syncStatusLabel } from '../domain/cloudSync';
+import { parseSyncAnchor, serializeSyncAnchor, syncStatusLabel } from '../domain/cloudSync';
 import { buildConfigObject } from '../domain/config';
 import type { AppConfig } from '../domain/config';
 import { NO_NETWORK_MESSAGE } from '../domain/serviceError';
-import type { AuthEvent, AuthUser, ServiceFailure, ServiceSuccess, SyncStatus } from '../domain/types';
+import type { AuthEvent, AuthUser, ServiceFailure, SyncStatus } from '../domain/types';
 import type { AuthService } from '../services/authService';
 import type { Clock } from '../services/clock';
-import type { CloudConfigResult } from '../services/cloudConfigService';
-import { createKeyValueStorage, createStorageChanges, createTodoStorage, createTrackedStorage } from '../services/storage';
-import type { KeyValueStorage, StorageChanges } from '../services/storage';
+import type { CloudConfigResult, CloudSaveSuccess } from '../services/cloudConfigService';
+import { createKeyValueStorage, createStorageChanges, createSyncAnchorStorage, createTodoStorage, createTrackedStorage } from '../services/storage';
+import type { KeyValueStorage, StorageChanges, SyncAnchorStorage } from '../services/storage';
 import type { Ticker } from '../services/ticker';
 import type { SyncChoice } from '../ui/cloudSyncView';
 import type { SyncConflictInfo } from '../domain/cloudSync';
@@ -29,7 +29,14 @@ const CLOUD_DATA = { 'day-schedule': OTHER_SCHEDULE, 'todo-list': OTHER_TODOS, '
 const ALICE: AuthUser = { id: 'user-alice', email: 'alice@example.test' };
 const BOB: AuthUser = { id: 'user-bob', email: 'bob@example.test' };
 
-type SaveResult = ServiceSuccess | ServiceFailure;
+type SaveResult = CloudSaveSuccess | ServiceFailure;
+
+/** Версия облачной конфигурации, которую сервер называет после сохранения. */
+const SAVE_UPDATED_AT = '2026-12-22T09:00:00.000Z';
+
+function saved(): CloudSaveSuccess {
+  return { ok: true, updatedAt: SAVE_UPDATED_AT };
+}
 
 /** Даёт событиям и микрозадачам завершиться, не продвигая отложенное сохранение. */
 function settle(): Promise<void> {
@@ -231,7 +238,7 @@ describe('createCloudSyncApp', () => {
     ticker = new RecordingTicker();
     auth = new FakeAuthService();
     fetchUserConfig = vi.fn<(userId: string) => Promise<CloudConfigResult>>().mockResolvedValue(fetchOk(null));
-    saveUserConfig = vi.fn<(userId: string, config: AppConfig) => Promise<SaveResult>>().mockResolvedValue({ ok: true });
+    saveUserConfig = vi.fn<(userId: string, config: AppConfig) => Promise<SaveResult>>().mockResolvedValue(saved());
     view = {
       setAccount: vi.fn<(user: AuthUser | null) => void>(),
       setStatus: vi.fn<(status: SyncStatus) => void>(),
@@ -642,7 +649,7 @@ describe('createCloudSyncApp', () => {
       expect(saveUserConfig).toHaveBeenCalledTimes(1);
       statusIs('syncing');
 
-      first.resolve({ ok: true });
+      first.resolve(saved());
       await settle();
       statusIs('syncing');
 
@@ -667,7 +674,7 @@ describe('createCloudSyncApp', () => {
       await settle();
 
       expect(saveUserConfig).toHaveBeenCalledTimes(1);
-      pending.resolve({ ok: true });
+      pending.resolve(saved());
       await settle();
     });
 
@@ -721,7 +728,7 @@ describe('createCloudSyncApp', () => {
       expect(ticker.lastCallback).toBeNull();
       expect(mem.getItem('todo-list')).toBe(OTHER_TODOS);
 
-      pending.resolve({ ok: true });
+      pending.resolve(saved());
       await settle();
 
       statusIs('idle');
@@ -826,7 +833,7 @@ describe('createCloudSyncApp', () => {
 
       expect(saveUserConfig).toHaveBeenCalledTimes(1);
 
-      pending.resolve({ ok: true });
+      pending.resolve(saved());
       await settle();
 
       statusIs('synced');
@@ -922,6 +929,189 @@ describe('createCloudSyncApp', () => {
       await settle();
 
       expect(fetchUserConfig).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('след сверки', () => {
+    let anchor: SyncAnchorStorage;
+
+    function readAnchor() {
+      return parseSyncAnchor(anchor.load());
+    }
+
+    beforeEach(() => {
+      anchor = createSyncAnchorStorage('cloud-sync-anchor', () => mem);
+      app = createCloudSyncApp(makeDeps({ anchor }));
+    });
+
+    it('после загрузки из облака след хранит версию облака и облачные данные', async () => {
+      seed(LOCAL_DATA);
+      fetchUserConfig.mockResolvedValue(fetchOk(cloudRecord(CLOUD_DATA), 'v1'));
+      view.askConflict.mockResolvedValue('cloud');
+
+      await startSignedIn();
+
+      const parsed = readAnchor();
+      expect(parsed).not.toBeNull();
+      if (parsed) {
+        expect(parsed.userId).toBe('user-alice');
+        expect(parsed.cloudUpdatedAt).toBe('v1');
+        expect(Object.fromEntries(parsed.values)).toEqual(CLOUD_DATA);
+      }
+    });
+
+    it('облако не менялось, данные браузера изменились → сохранение в облако без вопроса', async () => {
+      seed(CLOUD_DATA);
+      fetchUserConfig.mockResolvedValue(fetchOk(cloudRecord(CLOUD_DATA), 'v1'));
+
+      await startSignedIn();
+
+      expect(view.askConflict).not.toHaveBeenCalled();
+      app.stop();
+      userWrites('todo-list', TODOS);
+
+      fetchUserConfig.mockResolvedValue(fetchOk(cloudRecord(CLOUD_DATA), 'v1'));
+      app = createCloudSyncApp(makeDeps({ anchor }));
+      auth.session = ALICE;
+      app.start();
+      await settle();
+
+      expect(view.askConflict).not.toHaveBeenCalled();
+      expect(saveUserConfig).toHaveBeenCalledTimes(1);
+      expect(lastSaved()?.data['todo-list']).toEqual(JSON.parse(TODOS));
+      expect(onApplied).not.toHaveBeenCalled();
+      statusIs('synced');
+    });
+
+    it('данные браузера не менялись, облако изменилось → загрузка из облака без вопроса', async () => {
+      seed(LOCAL_DATA);
+      fetchUserConfig.mockResolvedValue(fetchOk(cloudRecord(LOCAL_DATA), 'v1'));
+
+      await startSignedIn();
+
+      app.stop();
+      fetchUserConfig.mockResolvedValue(fetchOk(cloudRecord(CLOUD_DATA), 'v2'));
+
+      app = createCloudSyncApp(makeDeps({ anchor }));
+      auth.session = ALICE;
+      app.start();
+      await settle();
+
+      expect(view.askConflict).not.toHaveBeenCalled();
+      expect(saveUserConfig).not.toHaveBeenCalled();
+      expect(mem.getItem('todo-list')).toBe(OTHER_TODOS);
+      expect(onApplied).toHaveBeenCalledTimes(1);
+      const parsed = readAnchor();
+      expect(parsed).not.toBeNull();
+      if (parsed) {
+        expect(parsed.cloudUpdatedAt).toBe('v2');
+        expect(Object.fromEntries(parsed.values)).toEqual(CLOUD_DATA);
+      }
+    });
+
+    it('изменились обе стороны → вопрос пользователю', async () => {
+      seed(LOCAL_DATA);
+      fetchUserConfig.mockResolvedValue(fetchOk(cloudRecord(LOCAL_DATA), 'v1'));
+
+      await startSignedIn();
+
+      expect(saveUserConfig).not.toHaveBeenCalled();
+
+      app.stop();
+      // Изменяем оба ключа на значения, отличные и от облака, и от следа.
+      userWrites('day-schedule', '[{"icon":"🌙","title":"спать","time":"23:00"}]');
+      userWrites('todo-list', '[{"check":false,"title":"Унести мусор","dateStart":"2026-12-15T09:00:00.000Z","dateEnd":""}]');
+      fetchUserConfig.mockResolvedValue(fetchOk(cloudRecord(CLOUD_DATA), 'v2'));
+
+      app = createCloudSyncApp(makeDeps({ anchor }));
+      auth.session = ALICE;
+      app.start();
+      await settle();
+
+      expect(view.askConflict).toHaveBeenCalledTimes(1);
+    });
+
+    it('след другого пользователя не подходит', async () => {
+      anchor.save(serializeSyncAnchor({ userId: 'user-bob', cloudUpdatedAt: 'v1', values: new Map(Object.entries(LOCAL_DATA)) }));
+      seed(LOCAL_DATA);
+      fetchUserConfig.mockResolvedValue(fetchOk(cloudRecord(CLOUD_DATA), 'v1'));
+
+      await startSignedIn(ALICE);
+
+      expect(view.askConflict).toHaveBeenCalledTimes(1);
+    });
+
+    it('нечитаемый след не мешает — расхождение спрашивает', async () => {
+      anchor.save('мусор');
+      seed(LOCAL_DATA);
+      fetchUserConfig.mockResolvedValue(fetchOk(cloudRecord(CLOUD_DATA), 'v1'));
+
+      await startSignedIn();
+
+      expect(view.askConflict).toHaveBeenCalledTimes(1);
+    });
+
+    it('без хранилища следа расхождение спрашивает', async () => {
+      app = createCloudSyncApp(makeDeps());
+      seed(CLOUD_DATA);
+      userWrites('todo-list', TODOS);
+      fetchUserConfig.mockResolvedValue(fetchOk(cloudRecord(CLOUD_DATA), 'v1'));
+
+      await startSignedIn();
+
+      expect(view.askConflict).toHaveBeenCalledTimes(1);
+    });
+
+    it('после сохранения в облако след хранит версию из ответа сервера', async () => {
+      seed(LOCAL_DATA);
+      fetchUserConfig.mockResolvedValue(fetchOk(null, null));
+
+      await startSignedIn();
+
+      expect(saveUserConfig).toHaveBeenCalledTimes(1);
+      const parsed = readAnchor();
+      expect(parsed).not.toBeNull();
+      if (parsed) {
+        expect(parsed.userId).toBe('user-alice');
+        expect(parsed.cloudUpdatedAt).toBe(SAVE_UPDATED_AT);
+        expect(Object.fromEntries(parsed.values)).toEqual(LOCAL_DATA);
+      }
+    });
+
+    it('отложенное сохранение обновляет след', async () => {
+      seed(LOCAL_DATA);
+      fetchUserConfig.mockResolvedValue(fetchOk(cloudRecord(LOCAL_DATA), 'v1'));
+
+      await startSignedIn();
+
+      userWrites('shopping-list', '[{"name":"ogurcy","count":1,"unit":"","check":false}]');
+      ticker.fire();
+      await settle();
+
+      const parsed = readAnchor();
+      expect(parsed).not.toBeNull();
+      if (parsed) {
+        expect(parsed.cloudUpdatedAt).toBe(SAVE_UPDATED_AT);
+        expect(parsed.values.get('shopping-list')).toBe('[{"name":"ogurcy","count":1,"unit":"","check":false}]');
+      }
+    });
+
+    it('неудачное сохранение след не трогает', async () => {
+      seed(LOCAL_DATA);
+      fetchUserConfig.mockResolvedValue(fetchOk(cloudRecord(LOCAL_DATA), 'v1'));
+
+      await startSignedIn();
+
+      saveUserConfig.mockResolvedValueOnce(saveFails(true));
+      userWrites('todo-list', TODOS);
+      ticker.fire();
+      await settle();
+
+      const parsed = readAnchor();
+      expect(parsed).not.toBeNull();
+      if (parsed) {
+        expect(parsed.cloudUpdatedAt).toBe('v1');
+      }
     });
   });
 });

@@ -105,7 +105,7 @@ describe('createHttpCloudConfigService', () => {
   it('saveUserConfig(): puts the config under the user id with the session token', async () => {
     const { service, requests, onUnauthorized } = createStub(() => json(200, { updatedAt: UPDATED_AT }));
 
-    expect(await service.saveUserConfig('user-alice', CONFIG)).toEqual({ ok: true });
+    expect(await service.saveUserConfig('user-alice', CONFIG)).toEqual({ ok: true, updatedAt: UPDATED_AT });
 
     expect(requests[0]?.method).toBe('PUT');
     expect(requests[0]?.url).toBe(CONFIG_URL);
@@ -133,6 +133,22 @@ describe('createHttpCloudConfigService', () => {
     const result = await service.saveUserConfig('user-alice', CONFIG);
 
     expect(result.ok ? null : result.error.network).toBe(true);
+  });
+
+  it('saveUserConfig(): PUT response body without updatedAt → updatedAt is null', async () => {
+    const { service } = createStub(() => json(200, {}));
+
+    const result = await service.saveUserConfig('user-alice', CONFIG);
+
+    expect(result).toEqual({ ok: true, updatedAt: null });
+  });
+
+  it('saveUserConfig(): PUT response body with non-string updatedAt → updatedAt is null', async () => {
+    const { service } = createStub(() => json(200, { updatedAt: 12345 }));
+
+    const result = await service.saveUserConfig('user-alice', CONFIG);
+
+    expect(result).toEqual({ ok: true, updatedAt: null });
   });
 
   it('the token is taken at the moment of the request; the user id is escaped in the address', async () => {

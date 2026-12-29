@@ -45,11 +45,17 @@ export interface ShoppingAppDependencies {
    */
   readonly copyButton: HTMLButtonElement;
   readonly storage: ShoppingStorage;
-  /** Буфер обмена: в него записывается список некупленных продуктов. */
+  /** Буфер обмена: в него записывается текст неотмеченных продуктов. */
   readonly clipboard: ClipboardWriter;
   readonly view: ShoppingView;
   /** Отмена последнего разрушающего действия; без неё удаление не отменяется. */
   readonly undo?: Undo;
+  /**
+   * Переводит фокус на поле списка — когда удалён последний продукт и фокус был в списке.
+   * По умолчанию фокус получает само поле; если поле скрыто под свёрнутым блоком
+   * «Изменить список» (ui/disclosure.ts), main.ts передаёт раскрытие блока с фокусом в поле.
+   */
+  readonly focusInput?: () => void;
 }
 
 /** Тексты тоста отмены для действий над всем списком. */
@@ -255,7 +261,12 @@ export function createShoppingApp(deps: ShoppingAppDependencies): ShoppingApp {
       const neighbor =
         items.find((item) => item.line === current.line) ?? items.find((item) => item.line === current.line - 1);
       if (neighbor === undefined) {
-        deps.input.focus();
+        if (deps.focusInput !== undefined) {
+          deps.focusInput();
+        }
+        else {
+          deps.input.focus();
+        }
       }
       else {
         deps.view.focusCheck(neighbor);

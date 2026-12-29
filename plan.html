@@ -159,15 +159,32 @@
           <ol id="events-past-list" class="events events-history" aria-label="Прошедшие события" hidden></ol>
         </section>
 
-        <label class="visually-hidden" for="input">Расписание дня</label>
-        <textarea
-          id="input"
-          class="list-input schedule-input"
-          placeholder="🌅 09:00 встать&#10;🚽 09:15 горшок"
-          spellcheck="false"
-          autocomplete="off"
-        ></textarea>
-        <p class="hint">Формат строки: время ЧЧ:ММ и название, можно с эмодзи в начале — например, 🌅 09:00 встать</p>
+        <!-- Текст расписания — под свёрнутым блоком «Изменить расписание»: поле и подсказка показываются, только когда их открывают -->
+        <section id="schedule-editor" class="list-editor">
+          <button
+            id="schedule-editor-toggle"
+            class="list-editor-toggle"
+            type="button"
+            aria-expanded="false"
+            aria-controls="schedule-editor-body"
+          >
+            <span class="list-editor-marker" aria-hidden="true"
+              ><i data-lucide="chevron-down" aria-hidden="true"></i
+            ></span>
+            <span class="list-editor-title">Изменить расписание</span>
+          </button>
+          <div id="schedule-editor-body" class="list-editor-body" hidden>
+            <label class="visually-hidden" for="input">Расписание дня</label>
+            <textarea
+              id="input"
+              class="list-input schedule-input"
+              placeholder="🌅 09:00 встать&#10;🚽 09:15 горшок"
+              spellcheck="false"
+              autocomplete="off"
+            ></textarea>
+            <p class="hint">Формат строки: время ЧЧ:ММ и название, можно с эмодзи в начале — например, 🌅 09:00 встать</p>
+          </div>
+        </section>
 
         <p id="storage-warning" class="notice notice-warning" hidden>
           Расписание не сохранится после закрытия страницы: браузер запретил этому сайту хранилище.
@@ -269,15 +286,32 @@
         <ul id="shopping-list" class="purchases" aria-label="Покупки"></ul>
         <p id="shopping-empty" class="empty-state" hidden>Список пуст</p>
 
-        <label class="visually-hidden" for="shopping-input">Список покупок</label>
-        <textarea
-          id="shopping-input"
-          class="list-input purchases-input"
-          placeholder="огурцы - 1 кг&#10;молоко - 5л"
-          spellcheck="false"
-          autocomplete="off"
-        ></textarea>
-        <p class="hint">Формат строки: название - количество, например, огурцы - 1 кг</p>
+        <!-- Текст списка — под свёрнутым блоком «Изменить список»: поле и подсказка показываются, только когда их открывают -->
+        <section id="shopping-editor" class="list-editor">
+          <button
+            id="shopping-editor-toggle"
+            class="list-editor-toggle"
+            type="button"
+            aria-expanded="false"
+            aria-controls="shopping-editor-body"
+          >
+            <span class="list-editor-marker" aria-hidden="true"
+              ><i data-lucide="chevron-down" aria-hidden="true"></i
+            ></span>
+            <span class="list-editor-title">Изменить список</span>
+          </button>
+          <div id="shopping-editor-body" class="list-editor-body" hidden>
+            <label class="visually-hidden" for="shopping-input">Список покупок</label>
+            <textarea
+              id="shopping-input"
+              class="list-input purchases-input"
+              placeholder="огурцы - 1 кг&#10;молоко - 5л"
+              spellcheck="false"
+              autocomplete="off"
+            ></textarea>
+            <p class="hint">Формат строки: название - количество, например, огурцы - 1 кг</p>
+          </div>
+        </section>
 
         <p id="shopping-storage-warning" class="notice notice-warning" hidden>
           Покупки не сохранятся после закрытия страницы: браузер запретил этому сайту хранилище.

@@ -33,6 +33,7 @@ import {
   createScheduleStorage,
   createShoppingStorage,
   createStorageChanges,
+  createSyncAnchorStorage,
   createTabStorage,
   createTodoStorage,
   createTrackedStorage,
@@ -40,16 +41,20 @@ import {
 import { createTicker } from './services/ticker';
 import { createAuthView } from './ui/authView';
 import { createConfigView } from './ui/configView';
+import { createConfetti } from './ui/confetti';
 import { createDayScheduleView } from './ui/dayScheduleView';
+import { createDisclosure } from './ui/disclosure';
 import { createHistoryView } from './ui/historyView';
 import { createShoppingView } from './ui/shoppingView';
 import { createServerNoticeView } from './ui/serverNoticeView';
 import { createSyncProgressView } from './ui/syncProgressView';
+import { createTabBadge } from './ui/tabBadge';
 import type { TabDefinition } from './ui/tabs';
 import { createTabsSettingsView } from './ui/tabsSettingsView';
 import { createTodoView } from './ui/todoView';
 import { mountIcons } from './ui/icons';
 import { createToastView } from './ui/toastView';
+import { createDomMotion } from './ui/motion';
 
 /**
  * Ключ совпадает с исходной страницей: сохранённое расписание подхватится на том же адресе.
@@ -90,17 +95,21 @@ const FILE_KEYS: readonly string[] = [...CONFIG_KEYS, HIDDEN_TABS_STORAGE_KEY];
 
 /**
  * Разделы данных с названиями: ими описываются версии в окне «Версии данных»
- * и отличия в вопросе о данных браузера и облака.
+ * и отличия в вопросе о данных браузера и облака. tasks — раздел задач: в окне конфликта
+ * его записи показываются строками-задачами, а не текстом.
  */
 const CONFIG_SECTIONS: readonly ConfigSection[] = [
   { key: SCHEDULE_STORAGE_KEY, label: 'Расписание' },
-  { key: TODO_STORAGE_KEY, label: 'Задачи' },
-  { key: DAILY_STORAGE_KEY, label: 'Ежедневные задачи' },
+  { key: TODO_STORAGE_KEY, label: 'Задачи', tasks: true },
+  { key: DAILY_STORAGE_KEY, label: 'Ежедневные задачи', tasks: true },
   { key: SHOPPING_STORAGE_KEY, label: 'Покупки' },
 ];
 
 /** Ключ истории данных: JSON со снимками и моментом последнего изменения данных браузера — пять версий для возврата. */
 const HISTORY_STORAGE_KEY = 'data-history';
+
+/** Ключ следа сверки с облаком: с какой версией облака данные браузера совпадали в последний раз. */
+const SYNC_ANCHOR_STORAGE_KEY = 'cloud-sync-anchor';
 
 /** Адрес service worker относительно страницы: кэширует оболочку приложения для работы без сети. */
 const SERVICE_WORKER_URL = 'sw.js';
@@ -168,6 +177,12 @@ const toastView = createToastView(getRequiredElement('toasts', HTMLElement), { t
 /** Отмена последнего разрушающего действия в задачах и покупках — тостом с кнопкой «Отменить». */
 const undo = createUndo(toastView, { ticker: createTicker() });
 
+/** Хлопушка: салют конфетти из кнопки-отметки, когда задача отмечена выполненной, — общая для обоих списков задач. */
+const confetti = createConfetti(document);
+
+/** Анимации строк списков задач: выполненная задача плавно уезжает в конец списка, остальные — подъезжают на её место. */
+const motion = createDomMotion(document);
+
 /** Хранилище по нескольким ключам — общее для истории данных, конфигурации и облачной синхронизации. */
 const keyValueStorage = createKeyValueStorage(getStorage);
 
@@ -194,8 +209,20 @@ const historyApp =
     : null;
 historyApp?.start();
 
+const scheduleInput = getRequiredElement('input', HTMLTextAreaElement);
+/**
+ * Текст расписания скрыт под свёрнутым блоком «Изменить расписание»: клик по заголовку показывает
+ * поле и переводит в него фокус. Пока блок не открыт, поле не занимает места; состояние блока
+ * живёт в памяти (ui/disclosure.ts) — перезапуски приложений вкладок его не трогают.
+ */
+createDisclosure({
+  toggle: getRequiredElement('schedule-editor-toggle', HTMLButtonElement),
+  body: getRequiredElement('schedule-editor-body', HTMLElement),
+  focusTarget: scheduleInput,
+});
+
 const scheduleApp = createScheduleApp({
-  input: getRequiredElement('input', HTMLTextAreaElement),
+  input: scheduleInput,
   storage: createScheduleStorage(SCHEDULE_STORAGE_KEY, getStorage),
   clock: systemClock,
   ticker: createTicker(),
@@ -219,16 +246,23 @@ const todoApp = createTodoApp({
   list: getRequiredElement('todo-list', HTMLElement),
   storage: createTodoStorage(TODO_STORAGE_KEY, getStorage),
   clock: systemClock,
-  // Подпись возраста «Создана …» стареет без перерисовки списка — тикер ждёт ближайшей смены.
+  // Подпись возраста («2 часа назад») стареет без перерисовки списка — тикер ждёт ближайшей смены.
   ticker: createTicker(),
   confirmDialog: createSystemConfirm(),
   undo,
-  view: createTodoView({
-    list: getRequiredElement('todo-list', HTMLElement),
-    storageWarning: getRequiredElement('todo-storage-warning', HTMLElement),
-    clearButton: getRequiredElement('todo-clear', HTMLButtonElement),
-    emptyState: getRequiredElement('todo-empty', HTMLElement),
-  }),
+  // Счётчик невыполненных задач — кружок с числом в углу кнопки вкладки «Задачи».
+  badge: createTabBadge(getRequiredElement('tab-todo', HTMLButtonElement)),
+  // Задача выполнена — салют конфетти из нажатой кнопки-отметки.
+  confetti,
+  view: createTodoView(
+    {
+      list: getRequiredElement('todo-list', HTMLElement),
+      storageWarning: getRequiredElement('todo-storage-warning', HTMLElement),
+      clearButton: getRequiredElement('todo-clear', HTMLButtonElement),
+      emptyState: getRequiredElement('todo-empty', HTMLElement),
+    },
+    { motion },
+  ),
 });
 
 // Ежедневные задачи — тот же список без кнопки «Очистить всё»: список нельзя стереть разом.
@@ -240,21 +274,37 @@ const dailyApp = createDailyTodoApp({
   clock: systemClock,
   ticker: createTicker(),
   undo,
-  view: createTodoView({
-    list: getRequiredElement('daily-list', HTMLElement),
-    storageWarning: getRequiredElement('daily-storage-warning', HTMLElement),
-    emptyState: getRequiredElement('daily-empty', HTMLElement),
-  }),
+  // Выполненная ежедневная задача празднуется так же — салютом конфетти.
+  confetti,
+  view: createTodoView(
+    {
+      list: getRequiredElement('daily-list', HTMLElement),
+      storageWarning: getRequiredElement('daily-storage-warning', HTMLElement),
+      emptyState: getRequiredElement('daily-empty', HTMLElement),
+    },
+    { motion },
+  ),
+});
+
+const shoppingInput = getRequiredElement('shopping-input', HTMLTextAreaElement);
+/** Текст списка покупок скрыт под свёрнутым блоком «Изменить список» — так же, как текст расписания. */
+const shoppingEditor = createDisclosure({
+  toggle: getRequiredElement('shopping-editor-toggle', HTMLButtonElement),
+  body: getRequiredElement('shopping-editor-body', HTMLElement),
+  focusTarget: shoppingInput,
 });
 
 const shoppingApp = createShoppingApp({
-  input: getRequiredElement('shopping-input', HTMLTextAreaElement),
+  input: shoppingInput,
   list: getRequiredElement('shopping-list', HTMLElement),
   selectAllButton: getRequiredElement('shopping-select-all', HTMLButtonElement),
   copyButton: getRequiredElement('shopping-copy', HTMLButtonElement),
   storage: createShoppingStorage(SHOPPING_STORAGE_KEY, getStorage),
   clipboard: createSystemClipboard(),
   undo,
+  // Поле скрыто под блоком «Изменить список»: фокус в поле (после удаления последнего продукта)
+  // раскрывает блок.
+  focusInput: () => shoppingEditor.expand({ focus: true }),
   view: createShoppingView({
     list: getRequiredElement('shopping-list', HTMLElement),
     selectAllButton: getRequiredElement('shopping-select-all', HTMLButtonElement),
@@ -444,6 +494,8 @@ function startAccountApps(): void {
     onApplied: restartTabApps,
     sections: CONFIG_SECTIONS,
     localModifiedAt: () => historyApp?.lastModifiedAt() ?? null,
+    // След сверки: по нему расхождение, где изменилась только одна сторона, решается без вопроса.
+    anchor: createSyncAnchorStorage(SYNC_ANCHOR_STORAGE_KEY, getStorage),
   });
   createAuthApp({
     auth: authService,

@@ -1,12 +1,15 @@
 import { describe, expect, it } from 'vitest';
-import type { SyncAction } from './cloudSync';
+import type { SyncAction, SyncAnchor } from './cloudSync';
 import {
   configValuesMatch,
   describeSyncConflict,
   isConfigEmpty,
   isStoredValueEmpty,
+  parseSyncAnchor,
   parseTimestamp,
+  resolveSyncByAnchor,
   resolveSyncConflict,
+  serializeSyncAnchor,
   syncErrorMessage,
   syncStatusLabel,
 } from './cloudSync';
@@ -345,5 +348,256 @@ describe('describeSyncConflict', () => {
       ['day-schedule', 'Расписание'],
       ['daily-list', 'Ежедневные задачи'],
     ]);
+  });
+});
+
+describe('serializeSyncAnchor / parseSyncAnchor round trip', () => {
+  it('serializes and parses back to the same anchor', () => {
+    const anchor = {
+      userId: 'user-alice',
+      cloudUpdatedAt: '2026-12-22T09:00:00.000Z',
+      values: new Map<string, string>([
+        ['day-schedule', '[{"icon":"🌅","title":"встать","time":"09:00"}]'],
+        ['todo-list', '[{"check":false,"title":"Купить молоко"}]'],
+      ]),
+    };
+
+    const text = serializeSyncAnchor(anchor);
+    const parsed = parseSyncAnchor(text);
+
+    expect(parsed).not.toBeNull();
+    if (parsed) {
+      expect({ userId: parsed.userId, cloudUpdatedAt: parsed.cloudUpdatedAt, values: Object.fromEntries(parsed.values) }).toEqual({
+        userId: anchor.userId,
+        cloudUpdatedAt: anchor.cloudUpdatedAt,
+        values: Object.fromEntries(anchor.values),
+      });
+    }
+  });
+});
+
+describe('parseSyncAnchor returns null for', () => {
+  it('null', () => {
+    expect(parseSyncAnchor(null)).toBeNull();
+  });
+
+  it('an empty string', () => {
+    expect(parseSyncAnchor('')).toBeNull();
+  });
+
+  it('non-JSON text', () => {
+    expect(parseSyncAnchor('not json')).toBeNull();
+  });
+
+  it('a JSON array', () => {
+    expect(parseSyncAnchor('[]')).toBeNull();
+    expect(parseSyncAnchor('[1,2]')).toBeNull();
+  });
+
+  it('a JSON string', () => {
+    expect(parseSyncAnchor('"str"')).toBeNull();
+  });
+
+  it('an object without userId', () => {
+    expect(parseSyncAnchor(JSON.stringify({ cloudUpdatedAt: 'v1', values: {} }))).toBeNull();
+  });
+
+  it('an object where userId is not a string', () => {
+    expect(parseSyncAnchor(JSON.stringify({ userId: 123, cloudUpdatedAt: 'v1', values: {} }))).toBeNull();
+    expect(parseSyncAnchor(JSON.stringify({ userId: null, cloudUpdatedAt: 'v1', values: {} }))).toBeNull();
+  });
+
+  it('an object where cloudUpdatedAt is not a string', () => {
+    expect(parseSyncAnchor(JSON.stringify({ userId: 'u1', cloudUpdatedAt: 123, values: {} }))).toBeNull();
+    expect(parseSyncAnchor(JSON.stringify({ userId: 'u1', cloudUpdatedAt: null, values: {} }))).toBeNull();
+  });
+
+  it('an object where values is not an object (array)', () => {
+    expect(parseSyncAnchor(JSON.stringify({ userId: 'u1', cloudUpdatedAt: 'v1', values: [] }))).toBeNull();
+  });
+
+  it('an object where values is not an object (string)', () => {
+    expect(parseSyncAnchor(JSON.stringify({ userId: 'u1', cloudUpdatedAt: 'v1', values: 'x' }))).toBeNull();
+  });
+
+  it('an object where values is missing', () => {
+    expect(parseSyncAnchor(JSON.stringify({ userId: 'u1', cloudUpdatedAt: 'v1' }))).toBeNull();
+  });
+});
+
+describe('parseSyncAnchor drops non-string values inside values', () => {
+  it('keeps only string entries', () => {
+    const text = JSON.stringify({
+      userId: 'u1',
+      cloudUpdatedAt: 'v1',
+      values: { a: 'x', b: 5, c: true, d: null, e: 'y' },
+    });
+
+    const anchor = parseSyncAnchor(text);
+
+    expect(anchor).not.toBeNull();
+    if (anchor) {
+      expect(Object.fromEntries(anchor.values)).toEqual({ a: 'x', e: 'y' });
+    }
+  });
+});
+
+describe('resolveSyncByAnchor', () => {
+  const KEYS = ['day-schedule', 'todo-list'];
+  const LOCAL = new Map<string, string | null>([
+    ['day-schedule', '[{"icon":"🌅","title":"встать","time":"09:00"}]'],
+    ['todo-list', '[{"check":false,"title":"Купить молоко"}]'],
+  ]);
+  /** Те же данные текстом — так след хранит значения (без null). */
+  const ANCHOR = new Map<string, string>([
+    ['day-schedule', '[{"icon":"🌅","title":"встать","time":"09:00"}]'],
+    ['todo-list', '[{"check":false,"title":"Купить молоко"}]'],
+  ]);
+
+  function makeAnchor(updatedAt: string, local: ReadonlyMap<string, string> = ANCHOR): SyncAnchor {
+    return {
+      userId: 'user-alice',
+      cloudUpdatedAt: updatedAt,
+      values: local,
+    };
+  }
+
+  it('cloud version matches anchor → upload, even when local differs from anchor', () => {
+    const anchor = makeAnchor('v1');
+    const differentLocal = new Map<string, string | null>([
+      ['day-schedule', '[{"icon":"🚿","title":"душ","time":"08:00"}]'],
+      ['todo-list', '[{"check":false,"title":"Полить цветы"}]'],
+    ]);
+
+    expect(resolveSyncByAnchor(KEYS, differentLocal, anchor, 'v1')).toBe('upload');
+  });
+
+  it('same moment in another format → upload', () => {
+    const anchor = makeAnchor('2026-12-22T09:00:00.000Z');
+
+    expect(resolveSyncByAnchor(KEYS, LOCAL, anchor, '2026-12-22T12:00:00+03:00')).toBe('upload');
+  });
+
+  it('different cloud version but local matches anchor by sense → download', () => {
+    const anchor = makeAnchor('v1');
+
+    // JSON with reordered keys matches by sense
+    const reorderedSchedule = '[{"time":"09:00","icon":"🌅","title":"встать"}]';
+    const sameLocal = new Map<string, string | null>([
+      ['day-schedule', reorderedSchedule],
+      ['todo-list', '[{"check":false,"title":"Купить молоко"}]'],
+    ]);
+
+    expect(resolveSyncByAnchor(KEYS, sameLocal, anchor, 'v2')).toBe('download');
+  });
+
+  it('empty text vs empty array for one key still matches by sense → download', () => {
+    const anchorValues = new Map<string, string>([
+      ['day-schedule', '[{"icon":"🌅","title":"встать","time":"09:00"}]'],
+      ['todo-list', '[]'],
+    ]);
+    const anchor = makeAnchor('v1', anchorValues);
+    const emptyLocal = new Map<string, string | null>([
+      ['day-schedule', '[{"icon":"🌅","title":"встать","time":"09:00"}]'],
+      ['todo-list', ''],
+    ]);
+
+    expect(resolveSyncByAnchor(KEYS, emptyLocal, anchor, 'v2')).toBe('download');
+  });
+
+  it('different cloud version and local differs → null', () => {
+    const anchor = makeAnchor('v1');
+    const differentLocal = new Map<string, string | null>([
+      ['day-schedule', '[{"icon":"🚿","title":"душ","time":"08:00"}]'],
+      ['todo-list', '[{"check":false,"title":"Полить цветы"}]'],
+    ]);
+
+    expect(resolveSyncByAnchor(KEYS, differentLocal, anchor, 'v2')).toBeNull();
+  });
+
+  it('cloudUpdatedAt === null: unchanged local → download', () => {
+    const anchor = makeAnchor('v1');
+
+    expect(resolveSyncByAnchor(KEYS, LOCAL, anchor, null)).toBe('download');
+  });
+
+  it('cloudUpdatedAt === null: changed local → null, never upload', () => {
+    const anchor = makeAnchor('v1');
+    const differentLocal = new Map<string, string | null>([
+      ['day-schedule', '[{"icon":"🚿","title":"душ","time":"08:00"}]'],
+      ['todo-list', '[{"check":false,"title":"Полить цветы"}]'],
+    ]);
+
+    expect(resolveSyncByAnchor(KEYS, differentLocal, anchor, null)).toBeNull();
+  });
+});
+
+describe('describeSyncConflict passes tasks for a task section', () => {
+  it('a section with tasks flag shows tasks pairs', () => {
+    const now = new Date(2026, 11, 15, 12, 10, 0);
+    const sections: ConfigSection[] = [
+      { key: 'day-schedule', label: 'Расписание' },
+      { key: 'todo-list', label: 'Задачи', tasks: true },
+    ];
+    const localTodo = '[{"check":false,"title":"Купить молоко","dateStart":"2026-12-15T09:00:00.000Z","dateEnd":""}]';
+    const cloudTodo = '[{"check":true,"title":"Купить молоко","dateStart":"2026-12-15T09:00:00.000Z","dateEnd":"2026-12-15T10:00:00.000Z"}]';
+
+    const info = describeSyncConflict(
+      ['day-schedule', 'todo-list'],
+      sections,
+      new Map([
+        ['day-schedule', '[{"icon":"🌅","title":"встать","time":"09:00"}]'],
+        ['todo-list', localTodo],
+      ]),
+      new Map([
+        ['day-schedule', '[{"icon":"🌅","title":"встать","time":"09:00"}]'],
+        ['todo-list', cloudTodo],
+      ]),
+      null,
+      null,
+      now,
+    );
+
+    // Расписание совпадает — в описании нет; задачи отличаются.
+    expect(info.sections.map((s) => s.key)).toEqual(['todo-list']);
+    const todoDiff = info.sections[0];
+    expect(todoDiff).not.toBeUndefined();
+    if (todoDiff !== undefined) {
+      expect('tasks' in todoDiff).toBe(true);
+      expect(todoDiff.tasks).toEqual([
+        { title: 'Купить молоко', local: { done: false }, cloud: { done: true } },
+      ]);
+    }
+  });
+
+  it('a section without tasks flag does not have tasks in the diff', () => {
+    const now = new Date(2026, 11, 15, 12, 10, 0);
+    const sections: ConfigSection[] = [
+      { key: 'day-schedule', label: 'Расписание' },
+      { key: 'todo-list', label: 'Задачи' },
+    ];
+
+    const info = describeSyncConflict(
+      ['day-schedule', 'todo-list'],
+      sections,
+      new Map([
+        ['day-schedule', '[{"icon":"🌅","title":"встать","time":"09:00"}]'],
+        ['todo-list', '[{"check":false,"title":"Купить молоко"}]'],
+      ]),
+      new Map([
+        ['day-schedule', '[{"icon":"🌅","title":"встать","time":"09:00"}]'],
+        ['todo-list', '[{"check":true,"title":"Купить молоко"}]'],
+      ]),
+      null,
+      null,
+      now,
+    );
+
+    expect(info.sections.length).toBeGreaterThan(0);
+    const diff = info.sections[0];
+    expect(diff).not.toBeUndefined();
+    if (diff !== undefined) {
+      expect('tasks' in diff).toBe(false);
+    }
   });
 });

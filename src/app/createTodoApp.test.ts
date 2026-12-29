@@ -11,6 +11,7 @@ import type { TodoItem } from '../domain/todo';
 import { parseTodos } from '../domain/todo';
 import type { TodoView } from '../ui/todoView';
 import { createTodoView } from '../ui/todoView';
+import type { TabBadge } from '../ui/tabBadge';
 
 class FakeClock implements Clock {
   current: Date;
@@ -57,6 +58,8 @@ describe('createTodoApp', () => {
   let viewUpdateAgesMock: Mock<(now: Date) => void>;
   let viewItemForMock: Mock<(target: EventTarget | null) => TodoItem | null>;
   let viewFocusCheckMock: Mock<(item: TodoItem) => void>;
+  let viewCheckButtonForMock: Mock<(target: EventTarget | null) => HTMLButtonElement | null>;
+  let viewPopCheckMock: Mock<(item: TodoItem) => void>;
   let viewSetStorageWarningMock: Mock<(visible: boolean) => void>;
   let confirmMock: Mock<(message: string) => boolean>;
   let input: HTMLInputElement;
@@ -71,6 +74,8 @@ describe('createTodoApp', () => {
       updateAges: viewUpdateAgesMock,
       itemFor: viewItemForMock,
       focusCheck: viewFocusCheckMock,
+      checkButtonFor: viewCheckButtonForMock,
+      popCheck: viewPopCheckMock,
       actionFor: () => null,
       isTitle: () => false,
       isEditing: () => false,
@@ -125,6 +130,8 @@ describe('createTodoApp', () => {
     viewUpdateAgesMock = vi.fn<(now: Date) => void>();
     viewItemForMock = vi.fn<(target: EventTarget | null) => TodoItem | null>().mockReturnValue(null);
     viewFocusCheckMock = vi.fn<(item: TodoItem) => void>();
+    viewCheckButtonForMock = vi.fn<(target: EventTarget | null) => HTMLButtonElement | null>().mockReturnValue(null);
+    viewPopCheckMock = vi.fn<(item: TodoItem) => void>();
     viewSetStorageWarningMock = vi.fn<(visible: boolean) => void>();
     confirmMock = vi.fn<(message: string) => boolean>().mockReturnValue(true);
     app = createTodoApp(makeDeps());
@@ -281,6 +288,121 @@ describe('createTodoApp', () => {
     expect(app.items()[0]?.check).toBe(true);
     expect(viewFocusCheckMock).toHaveBeenCalledTimes(1);
     expect(viewFocusCheckMock).toHaveBeenCalledWith(app.items()[0]);
+  });
+
+  it('a completed task is celebrated: the confetti bursts from the pressed check button and the new row pops', () => {
+    const first = makeItem('Первая', 1);
+    storageLoadMock.mockReturnValue(JSON.stringify([first, makeItem('Вторая', 30)]));
+    const burst = vi.fn<(anchor: HTMLElement) => void>();
+    const wired = createTodoApp(makeDeps({ confetti: { burst } }));
+    wired.start();
+    const restored = wired.items()[0];
+    if (restored === undefined) {
+      throw new Error('task not restored');
+    }
+    const button = document.createElement('button');
+    list.append(button);
+    viewItemForMock.mockReturnValue(restored);
+    viewCheckButtonForMock.mockReturnValue(button);
+
+    clickOn(button);
+
+    expect(wired.items().map((item) => [item.title, item.check])).toEqual([['Вторая', false], ['Первая', true]]);
+    expect(burst).toHaveBeenCalledTimes(1);
+    expect(burst).toHaveBeenCalledWith(button);
+    expect(viewCheckButtonForMock).toHaveBeenCalledWith(button);
+    // Подпрыгивает кнопка-отметка строки выполненной задачи — на новом месте, в конце списка.
+    expect(viewPopCheckMock).toHaveBeenCalledTimes(1);
+    expect(viewPopCheckMock).toHaveBeenCalledWith(wired.items()[1]);
+
+    wired.stop();
+  });
+
+  it('an unchecked task is not celebrated: no confetti and no pop', () => {
+    storageLoadMock.mockReturnValue(JSON.stringify([makeFinished('Выполненная', 1)]));
+    const burst = vi.fn<(anchor: HTMLElement) => void>();
+    const wired = createTodoApp(makeDeps({ confetti: { burst } }));
+    wired.start();
+    const restored = wired.items()[0] ?? null;
+    const button = document.createElement('button');
+    list.append(button);
+    viewItemForMock.mockReturnValue(restored);
+    viewCheckButtonForMock.mockReturnValue(button);
+
+    clickOn(button);
+
+    expect(wired.items()[0]?.check).toBe(false);
+    expect(burst).not.toHaveBeenCalled();
+    expect(viewPopCheckMock).not.toHaveBeenCalled();
+
+    wired.stop();
+  });
+
+  it('without the pressed check button (no anchor) the task is completed quietly: no confetti, the row still pops', () => {
+    storageLoadMock.mockReturnValue(JSON.stringify([makeItem('Первая')]));
+    const burst = vi.fn<(anchor: HTMLElement) => void>();
+    const wired = createTodoApp(makeDeps({ confetti: { burst } }));
+    wired.start();
+    const restored = wired.items()[0];
+    if (restored === undefined) {
+      throw new Error('task not restored');
+    }
+    viewItemForMock.mockReturnValue(restored);
+    viewCheckButtonForMock.mockReturnValue(null);
+
+    clickOn(list);
+
+    expect(wired.items()[0]?.check).toBe(true);
+    expect(burst).not.toHaveBeenCalled();
+    expect(viewPopCheckMock).toHaveBeenCalledTimes(1);
+
+    wired.stop();
+  });
+
+  it('without the confetti dependency a completed task is only popped', () => {
+    storageLoadMock.mockReturnValue(JSON.stringify([makeItem('Первая')]));
+    app.start();
+    const restored = app.items()[0];
+    if (restored === undefined) {
+      throw new Error('task not restored');
+    }
+    viewItemForMock.mockReturnValue(restored);
+
+    clickOn(list);
+
+    expect(app.items()[0]?.check).toBe(true);
+    expect(viewPopCheckMock).toHaveBeenCalledTimes(1);
+  });
+
+  it('with the real view: the salute starts from the check button of the clicked row while it is still in the document', () => {
+    const storageWarning = document.createElement('p');
+    document.body.append(storageWarning);
+    let connectedAtBurst: boolean | undefined;
+    const burst = vi.fn<(anchor: HTMLElement) => void>((anchor) => {
+      connectedAtBurst = anchor.isConnected;
+    });
+    const wired = createTodoApp(makeDeps({ view: createTodoView({ list, storageWarning, clearButton }), confetti: { burst } }));
+    wired.start();
+    input.value = 'Первая';
+    pressEnter();
+    const pressed = list.querySelector('.todo-check');
+    const title = list.querySelector('.todo-title');
+    if (pressed === null || title === null) {
+      throw new Error('row not rendered');
+    }
+
+    // Клик по названию — не по самой кнопке: салют всё равно вылетает из кнопки-отметки строки.
+    clickOn(title);
+
+    expect(wired.items()[0]?.check).toBe(true);
+    expect(burst).toHaveBeenCalledTimes(1);
+    expect(burst).toHaveBeenCalledWith(pressed);
+    expect(connectedAtBurst).toBe(true);
+    // После перерисовки строка выполненной задачи построена заново — на новом месте, с подпрыгнувшей кнопкой.
+    expect(list.contains(pressed)).toBe(false);
+    expect(list.querySelector('.todo.done .todo-check')?.classList.contains('todo-check-pop')).toBe(true);
+
+    wired.stop();
   });
 
   it('a click in the list outside task rows does nothing', () => {
@@ -600,6 +722,94 @@ describe('createTodoApp', () => {
     expect(storageSaveMock).not.toHaveBeenCalled();
     wired.stop();
   });
+
+  describe('счётчик невыполненных задач на вкладке', () => {
+    /** Числа, переданные счётчику, по порядку вызовов. */
+    function countsOf(set: Mock<TabBadge['set']>): number[] {
+      return set.mock.calls.map((call) => call[0]);
+    }
+
+    it('после start() счётчик получает число невыполненных задач — выполненные не считаются', () => {
+      storageLoadMock.mockReturnValue(
+        JSON.stringify([makeItem('Первая'), makeFinished('Готова', 1), makeItem('Вторая')]),
+      );
+      const set = vi.fn<TabBadge['set']>();
+      const wired = createTodoApp(makeDeps({ badge: { set } }));
+
+      wired.start();
+
+      expect(countsOf(set)).toEqual([2]);
+      wired.stop();
+    });
+
+    it('пустой список → 0; без зависимости badge приложение работает как прежде', () => {
+      storageLoadMock.mockReturnValue(null);
+      const set = vi.fn<TabBadge['set']>();
+      const wired = createTodoApp(makeDeps({ badge: { set } }));
+      wired.start();
+      expect(countsOf(set)).toEqual([0]);
+      wired.stop();
+
+      expect(() => {
+        app.start();
+        input.value = 'Первая';
+        pressEnter();
+      }).not.toThrow();
+      expect(app.items().length).toBe(1);
+    });
+
+    it('счётчик обновляется после каждого изменения: добавление, отметка, снятие отметки, очистка', () => {
+      storageLoadMock.mockReturnValue(JSON.stringify([makeItem('Первая'), makeItem('Вторая')]));
+      const set = vi.fn<TabBadge['set']>();
+      const wired = createTodoApp(makeDeps({ badge: { set } }));
+      wired.start();
+      expect(countsOf(set)).toEqual([2]);
+
+      input.value = 'Третья';
+      pressEnter();
+      expect(countsOf(set).at(-1)).toBe(3);
+
+      /** Клик по строке задачи — представление возвращает объект задачи из текущего списка. */
+      const clickTask = (title: string): void => {
+        const target = wired.items().find((item) => item.title === title) ?? null;
+        viewItemForMock.mockReturnValue(target);
+        clickOn(list);
+      };
+
+      clickTask('Третья');
+      expect(countsOf(set).at(-1)).toBe(2);
+
+      clickTask('Первая');
+      expect(countsOf(set).at(-1)).toBe(1);
+
+      clickTask('Третья');
+      expect(countsOf(set).at(-1)).toBe(2);
+
+      clearButton.click();
+      expect(countsOf(set).at(-1)).toBe(0);
+      expect(wired.items()).toEqual([]);
+
+      // Всё это — один и тот же счётчик: каждое изменение — по одному вызову.
+      expect(countsOf(set)).toEqual([2, 3, 2, 1, 2, 0]);
+      wired.stop();
+    });
+
+    it('отмена очистки возвращает и число на счётчике', () => {
+      storageLoadMock.mockReturnValue(JSON.stringify([makeItem('Первая'), makeItem('Вторая')]));
+      const undo = createUndo({ show: () => undefined, hide: () => undefined }, { ticker: new SilentTicker() });
+      const set = vi.fn<TabBadge['set']>();
+      const wired = createTodoApp(makeDeps({ badge: { set }, undo }));
+      wired.start();
+      clearButton.click();
+      expect(countsOf(set).at(-1)).toBe(0);
+
+      expect(undo.undo()).toBe(true);
+
+      expect(countsOf(set).at(-1)).toBe(2);
+      expect(wired.items().length).toBe(2);
+      wired.stop();
+    });
+  });
 });
 
 describe('createTodoApp: undo', () => {
@@ -627,6 +837,8 @@ describe('createTodoApp: undo', () => {
       updateAges: viewUpdateAgesMock,
       itemFor: viewItemForMock,
       focusCheck: () => undefined,
+      checkButtonFor: () => null,
+      popCheck: () => undefined,
       actionFor: () => null,
       isTitle: () => false,
       isEditing: () => false,
@@ -843,6 +1055,8 @@ describe('createTodoApp: подпись возраста', () => {
       updateAges: viewUpdateAgesMock,
       itemFor: viewItemForMock,
       focusCheck: viewFocusCheckMock,
+      checkButtonFor: () => null,
+      popCheck: () => undefined,
       actionFor: () => null,
       isTitle: () => false,
       isEditing: () => false,
@@ -976,6 +1190,29 @@ describe('createTodoApp: подпись возраста', () => {
     ticker.lastDelay = null;
     ticker.lastCallback = null;
     storageLoadMock.mockReturnValue(JSON.stringify([badItem, makeItem('Хорошая', 0.5)]));
+    app.start();
+
+    expect(ticker.lastDelay).toBe(30_100);
+  });
+
+  it('выполненная задача (создана 30 с назад) единственная → cancel, без schedule: подписи у неё нет, ждать нечего; выполненная + невыполненная 30 с назад → 30_100', () => {
+    const done = { ...makeItem('Выполненная', 0.5), check: true, dateEnd: NOW.toISOString() };
+    storageLoadMock.mockReturnValue(JSON.stringify([done]));
+
+    app.start();
+
+    expect(ticker.lastCallback).toBeNull();
+    expect(ticker.cancelCalls).toBe(1);
+
+    // Выполненная + невыполненная.
+    app.stop();
+    storageLoadMock.mockClear();
+    viewRenderMock.mockClear();
+    viewUpdateAgesMock.mockClear();
+    ticker.cancelCalls = 0;
+    ticker.lastDelay = null;
+    ticker.lastCallback = null;
+    storageLoadMock.mockReturnValue(JSON.stringify([makeItem('Невыполненная', 0.5), done]));
     app.start();
 
     expect(ticker.lastDelay).toBe(30_100);

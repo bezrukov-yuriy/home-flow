@@ -3,15 +3,25 @@
  * (новые добавляются, пропавшие удаляются), поэтому объект задачи — ключ карты узлов.
  *
  * Строка: рукоятка перетаскивания (`.todo-drag`, видна только у невыполненных), кнопка-отметка,
- * блок текста (`.todo-body`) с названием и подписью возраста под ним (`.todo-created` — «Создана
- * 2 часа назад»; её обновляет updateAges, не перестраивая строки) и кнопки действий — «Изменить»
+ * блок текста (`.todo-body`) с названием и подписью возраста под ним (`.todo-created` — «2 часа
+ * назад»; её обновляет updateAges, не перестраивая строки; старше суток она жёлтая,
+ * старше двух — красная — `data-age`; у выполненной задачи подписи нет — скрыта) и кнопки действий — «Изменить»
  * (правка названия) и «Удалить» (кнопки `.todo-edit-button` и `.todo-delete-button`). Клики по списку
  * приложение разбирает делегированием: сначала actionFor (нажата кнопка действия?), затем — отметка.
  * Правка — поле вместо названия: Enter сохраняет, Esc отменяет, потеря фокуса сохраняет.
+ *
+ * Перерисовка переставляет строки плавно (FLIP — First, Last, Invert, Play): до изменений в DOM
+ * запоминается, где строки стоят, после — каждая строка, оказавшаяся на другом месте, начинается
+ * смещением на разницу и привозится на место анимацией (`Motion` — ui/motion.ts; без неё строки
+ * встают сразу). Так выполненная задача уезжает в конец списка, а остальные подъезжают на её место.
+ * Строка, перестроенная на новом месте (отметка задачи даёт новый объект задачи), узнаётся по
+ * названию исчезнувшей строки. Перетаскивание вызывает перерисовку, пока его сдвиги на местах, —
+ * поэтому поставленная пользователем строка не едет второй раз.
  */
 import type { TodoItem } from '../domain/todo';
-import { createdAgoText } from '../domain/todo';
+import { createdAgeLevel, createdAgoText } from '../domain/todo';
 import { createIcon } from './icons';
+import type { Motion } from './motion';
 import { createSortableList } from './sortableList';
 
 /** Элементы DOM для представления списка задач. */
@@ -33,17 +43,28 @@ export interface TodoViewElements {
 /** Действие кнопки строки: перетащить, изменить название или удалить задачу. */
 export type TodoAction = 'drag' | 'edit' | 'delete';
 
+/** Настройки представления списка задач. */
+export interface TodoViewOptions {
+  /**
+   * Анимации строк (ui/motion.ts): строка, оказавшаяся после перерисовки на другом месте, плавно
+   * переезжает туда. Без неё строки встают на места сразу.
+   */
+  readonly motion?: Motion;
+}
+
 /** Представление списка задач. */
 export interface TodoView {
   /**
    * Полностью обновляет список: порядок элементов равен порядку задач в массиве; now — текущее
-   * время, по нему считаются подписи возраста «Создана …». Кнопка «Очистить всё», если она есть,
+   * время, по нему считаются подписи возраста («2 часа назад») и их подсветка (только у невыполненных
+   * задач). Кнопка «Очистить всё», если она есть,
    * доступна, только когда список не пуст; когда задач нет, показывается сообщение пустого списка
-   * (если оно передано). Правка не прерывается.
+   * (если оно передано). Правка не прерывается. Строки, оказавшиеся на других местах, плавно
+   * переезжают туда — когда передана анимация `motion`.
    */
   render(items: readonly TodoItem[], now: Date): void;
   /**
-   * Обновляет только подписи возраста по текущему времени: строки не перестраиваются,
+   * Обновляет только подписи возраста по текущему времени — текст и подсветку: строки не перестраиваются,
    * поэтому правка названия и перетаскивание не прерываются. Подпись меняется, только если текст изменился.
    */
   updateAges(now: Date): void;
@@ -71,6 +92,10 @@ export interface TodoView {
   onReorder(listener: (item: TodoItem, before: TodoItem | null) => void): void;
   /** Переводит фокус на кнопку отметки задачи — например, после её перестановки в списке. */
   focusCheck(item: TodoItem): void;
+  /** Кнопка-отметка строки, которой принадлежит цель события, — или null, если цель мимо строк задач. */
+  checkButtonFor(target: EventTarget | null): HTMLButtonElement | null;
+  /** Кнопка-отметка задачи подпрыгивает — сразу после того, как задача отмечена выполненной (класс `todo-check-pop`). */
+  popCheck(item: TodoItem): void;
   /** Показывает или прячет предупреждение, что задачи не сохраняются. */
   setStorageWarning(visible: boolean): void;
 }
@@ -82,7 +107,10 @@ interface ItemNodes {
   /** Блок текста: название и подпись возраста; поле правки заменяет в нём название. */
   readonly body: HTMLSpanElement;
   readonly title: HTMLSpanElement;
-  /** Подпись возраста («Создана 2 часа назад»): иконка часов и текст; скрыта, если даты создания нет. */
+  /**
+   * Подпись возраста («2 часа назад»): иконка часов и текст; скрыта, если даты создания нет
+   * и у выполненной задачи; `data-age` — подсветка возраста.
+   */
   readonly created: HTMLSpanElement;
   readonly createdText: Text;
   readonly dragButton: HTMLButtonElement | null;
@@ -90,6 +118,19 @@ interface ItemNodes {
   readonly deleteButton: HTMLButtonElement;
   /** Поле правки: есть, только пока задача редактируется. */
   editInput: HTMLInputElement | null;
+}
+
+/**
+ * Положение строк до перерисовки — откуда они плавно переедут на новые места (FLIP).
+ */
+interface RowTops {
+  /** Верх остающейся строки — по её элементу. */
+  readonly staying: Map<HTMLLIElement, number>;
+  /**
+   * Верха исчезающих строк по названию задачи, в порядке списка: появившаяся вместо такой строки
+   * строка с тем же названием — та же задача, перестроенная на новом месте (отметка меняет объект задачи).
+   */
+  readonly leaving: Map<string, number[]>;
 }
 
 /** Создаёт кнопку действия строки — иконку с именем для программ чтения с экраном. */
@@ -109,8 +150,9 @@ function buildAction(
 }
 
 /** Создаёт представление списка задач из элементов DOM. */
-export function createTodoView(elements: TodoViewElements): TodoView {
+export function createTodoView(elements: TodoViewElements, options: TodoViewOptions = {}): TodoView {
   const { list, storageWarning, clearButton, emptyState } = elements;
+  const { motion } = options;
   const doc = list.ownerDocument;
   const seen = new Map<TodoItem, ItemNodes>();
   let rendered: readonly TodoItem[] = [];
@@ -130,6 +172,12 @@ export function createTodoView(elements: TodoViewElements): TodoView {
     button.className = 'todo-check';
     button.replaceChildren(createIcon(doc, 'check'));
     button.setAttribute('aria-label', 'Выполнена');
+    // Подпрыгивание отметки (popCheck) — однократная анимация: класс снимается, когда она кончилась.
+    button.addEventListener('animationend', (event) => {
+      if (event.target === button) {
+        button.classList.remove('todo-check-pop');
+      }
+    });
 
     const title = doc.createElement('span');
     title.className = 'todo-title';
@@ -172,7 +220,11 @@ export function createTodoView(elements: TodoViewElements): TodoView {
     }
   }
 
-  /** Обновляет подписи возраста всех строк; без корректной даты создания подпись скрыта. */
+  /**
+   * Обновляет подписи возраста всех строк; без корректной даты создания и у выполненной задачи
+   * подпись скрыта. Подпись старше суток — жёлтая (`data-age="warn"`), старше двух — красная
+   * (`data-age="alert"`).
+   */
   function updateAges(now: Date): void {
     for (const [item, nodes] of seen) {
       const text = createdAgoText(item, now);
@@ -180,12 +232,92 @@ export function createTodoView(elements: TodoViewElements): TodoView {
       if (text !== null && nodes.createdText.data !== text) {
         nodes.createdText.data = text;
       }
+      const level = createdAgeLevel(item, now);
+      if (level === 'normal') {
+        nodes.created.removeAttribute('data-age');
+      }
+      else {
+        nodes.created.setAttribute('data-age', level);
+      }
+    }
+  }
+
+  /**
+   * First (FLIP): где строки видны до любых изменений в DOM — вместе со сдвигами перетаскивания
+   * и идущей анимацией; исчезающие запоминаются по названию.
+   */
+  function measureTops(keep: ReadonlySet<TodoItem>): RowTops {
+    const staying = new Map<HTMLLIElement, number>();
+    const leaving = new Map<string, number[]>();
+    for (const [item, nodes] of seen) {
+      const top = nodes.li.getBoundingClientRect().top;
+      if (keep.has(item)) {
+        staying.set(nodes.li, top);
+      }
+      else {
+        leaving.set(item.title, [...(leaving.get(item.title) ?? []), top]);
+      }
+    }
+    return { staying, leaving };
+  }
+
+  /**
+   * Расставляет строки в порядке next, переставляя только те, что стоят не на своём месте:
+   * остальные остаются в документе нетронутыми — фокус, выделение и анимации внутри них не прерываются.
+   */
+  function arrange(next: readonly HTMLLIElement[]): void {
+    let cursor = list.firstElementChild;
+    for (const li of next) {
+      if (li === cursor) {
+        cursor = cursor.nextElementSibling;
+      }
+      else {
+        list.insertBefore(li, cursor);
+      }
+    }
+  }
+
+  /**
+   * Положение строки по раскладке — куда она встала после перерисовки, без трансформаций:
+   * не учитывает ни сдвиги перетаскивания (они очищаются после перерисовки), ни идущую анимацию
+   * (её заменяет новая). В координатах окна, как у getBoundingClientRect.
+   */
+  function layoutTop(li: HTMLLIElement, listTop: number): number {
+    return li.offsetParent === list.offsetParent ? listTop + li.offsetTop - list.offsetTop : li.getBoundingClientRect().top;
+  }
+
+  /**
+   * Invert и Play (FLIP): каждая строка, оказавшаяся после перерисовки на другом месте, начинается
+   * там, где она была видна (First), и привозится на место по раскладке (Last). Новая строка, сменившая
+   * исчезнувшую с тем же названием, едет с её прежнего места.
+   */
+  function glide(tops: RowTops, items: readonly TodoItem[]): void {
+    if (motion === undefined) {
+      return;
+    }
+    const listTop = list.getBoundingClientRect().top;
+    for (let index = 0; index < items.length; index++) {
+      const li = ordered[index];
+      const item = items[index];
+      if (li === undefined || item === undefined) {
+        continue;
+      }
+      const was = tops.staying.get(li) ?? tops.leaving.get(item.title)?.shift();
+      if (was === undefined) {
+        continue;
+      }
+      const offset = was - layoutTop(li, listTop);
+      if (Math.abs(offset) >= 1) {
+        motion.slideFrom(li, offset);
+      }
     }
   }
 
   function render(items: readonly TodoItem[], now: Date): void {
     const keep = new Set(items);
     const next: HTMLLIElement[] = [];
+    // First (FLIP): где строки видны — до любых изменений в DOM.
+    const tops = motion === undefined || seen.size === 0 ? null : measureTops(keep);
 
     for (const item of items) {
       let nodes = seen.get(item);
@@ -208,9 +340,17 @@ export function createTodoView(elements: TodoViewElements): TodoView {
     }
 
     updateAges(now);
-    list.append(...next);
+    // Перестановка уводит фокус с перемещённой строки (например, с рукоятки после ↑ ↓): вернуть его туда, где он был.
+    const active = doc.activeElement;
+    const focused = active instanceof HTMLElement && list.contains(active) ? active : null;
+    arrange(next);
+    focused?.focus({ preventScroll: true });
     rendered = items;
     ordered = next;
+    // Last (FLIP): строки встали на новые места — привозим их туда из прежних.
+    if (tops !== null) {
+      glide(tops, items);
+    }
 
     if (clearButton !== undefined) {
       clearButton.disabled = items.length === 0;
@@ -271,22 +411,25 @@ export function createTodoView(elements: TodoViewElements): TodoView {
     },
   });
 
+  /** Задача, которой принадлежит элемент, — по строке последней отрисовки. */
+  function itemFor(target: EventTarget | null): TodoItem | null {
+    if (!(target instanceof Element)) {
+      return null;
+    }
+    const row = target.closest('.todo');
+    if (row === null || !list.contains(row)) {
+      return null;
+    }
+    const index = ordered.findIndex((li) => li === row);
+    return rendered[index] ?? null;
+  }
+
   return {
     render,
 
     updateAges,
 
-    itemFor(target) {
-      if (!(target instanceof Element)) {
-        return null;
-      }
-      const row = target.closest('.todo');
-      if (row === null || !list.contains(row)) {
-        return null;
-      }
-      const index = ordered.findIndex((li) => li === row);
-      return rendered[index] ?? null;
-    },
+    itemFor,
 
     actionFor(target) {
       if (!(target instanceof Element)) {
@@ -362,6 +505,15 @@ export function createTodoView(elements: TodoViewElements): TodoView {
 
     focusCheck(item) {
       seen.get(item)?.button.focus();
+    },
+
+    checkButtonFor(target) {
+      const item = itemFor(target);
+      return item === null ? null : (seen.get(item)?.button ?? null);
+    },
+
+    popCheck(item) {
+      seen.get(item)?.button.classList.add('todo-check-pop');
     },
 
     setStorageWarning(visible) {

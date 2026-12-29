@@ -90,6 +90,8 @@ describe('createDailyTodoApp', () => {
       updateAges: vi.fn<(now: Date) => void>(),
       itemFor: viewItemForMock,
       focusCheck: viewFocusCheckMock,
+      checkButtonFor: () => null,
+      popCheck: () => undefined,
       actionFor: () => null,
       isTitle: () => false,
       isEditing: () => false,
@@ -404,6 +406,36 @@ describe('createDailyTodoApp', () => {
 
     wired.stop();
   });
+
+  it('a completed daily task is celebrated: the confetti bursts from the pressed check button; unchecking is not', () => {
+    const storageWarning = document.createElement('p');
+    const burst = vi.fn<(anchor: HTMLElement) => void>();
+    const wired = createDailyTodoApp(
+      makeDeps({ view: createTodoView({ list, storageWarning }), confetti: { burst } }),
+    );
+    storageLoadMock.mockReturnValue(serializeTodos([openTask('Зарядка')]));
+
+    wired.start();
+    const pressed = list.querySelector<HTMLButtonElement>('.todo-check');
+    if (pressed === null) {
+      throw new Error('row not rendered');
+    }
+    // Клавиатурная активация кнопки — тот же клик, что и мышью.
+    pressed.click();
+
+    expect(wired.items().map((item) => [item.title, item.check])).toEqual([['Зарядка', true]]);
+    expect(burst).toHaveBeenCalledTimes(1);
+    expect(burst).toHaveBeenCalledWith(pressed);
+    expect(list.querySelector('.todo.done .todo-check')?.classList.contains('todo-check-pop')).toBe(true);
+
+    // Снятие отметки — не праздник.
+    list.querySelector<HTMLButtonElement>('.todo-check')?.click();
+
+    expect(wired.items().map((item) => item.check)).toEqual([false]);
+    expect(burst).toHaveBeenCalledTimes(1);
+
+    wired.stop();
+  });
 });
 
 describe('createDailyTodoApp: подпись возраста', () => {
@@ -433,6 +465,8 @@ describe('createDailyTodoApp: подпись возраста', () => {
       updateAges: viewUpdateAgesMock,
       itemFor: viewItemForMock,
       focusCheck: viewFocusCheckMock,
+      checkButtonFor: () => null,
+      popCheck: () => undefined,
       actionFor: () => null,
       isTitle: () => false,
       isEditing: () => false,
@@ -539,7 +573,7 @@ describe('createDailyTodoApp: подпись возраста', () => {
     expect(ticker.lastDelay).toBe(30_100);
   });
 
-  it('с настоящим представлением (createTodoView): после start() в строке есть .todo-created с текстом "Создана 9 дней назад" (для фикстуры из openTask)', () => {
+  it('с настоящим представлением (createTodoView): после start() в строке есть .todo-created с текстом "9 дней назад" (для фикстуры из openTask)', () => {
     const storageWarning = document.createElement('p');
     document.body.append(storageWarning);
     const wired = createDailyTodoApp(makeDeps({ view: createTodoView({ list, storageWarning }) }));
@@ -550,7 +584,7 @@ describe('createDailyTodoApp: подпись возраста', () => {
 
     const created = list.querySelector('.todo-created');
     expect(created).not.toBeNull();
-    expect(created?.textContent?.trim()).toBe('Создана 9 дней назад');
+    expect(created?.textContent?.trim()).toBe('9 дней назад');
 
     wired.stop();
   });

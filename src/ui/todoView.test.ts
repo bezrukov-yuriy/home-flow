@@ -2,7 +2,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { TodoView } from './todoView';
 import type { TodoViewElements } from './todoView';
 import { createTodoView } from './todoView';
-import { createdAgoText, toggleTodo } from '../domain/todo';
+import type { Motion } from './motion';
+import { createdAgoText, moveTodo, toggleTodo } from '../domain/todo';
 import type { TodoItem } from '../domain/todo';
 
 const NOW = new Date(2026, 11, 15, 12, 0, 0);
@@ -601,7 +602,7 @@ describe('createTodoView: подпись возраста', () => {
     expect((created as HTMLSpanElement | null)?.hidden).toBe(false);
   });
 
-  it('возраст: makeItem("Задача", 5) → "Создана 5 минут назад"; задача созданная 3 часа назад → "Создана 3 часа назад"; 2 суток назад → "Создана 2 дня назад"', () => {
+  it('возраст: makeItem("Задача", 5) → "5 минут назад"; задача созданная 3 часа назад → "3 часа назад"; 2 суток назад → "2 дня назад"', () => {
     const elements = makeElements();
     const view = createTodoView(elements);
 
@@ -611,9 +612,9 @@ describe('createTodoView: подпись возраста', () => {
     view.render([item5, item3h, item2d], NOW);
 
     const lines = [...elements.list.querySelectorAll<HTMLLIElement>('.todo')];
-    expect(lines[0]?.querySelector('.todo-created')?.textContent).toBe('Создана 5 минут назад');
-    expect(lines[1]?.querySelector('.todo-created')?.textContent).toBe('Создана 3 часа назад');
-    expect(lines[2]?.querySelector('.todo-created')?.textContent).toBe('Создана 2 дня назад');
+    expect(lines[0]?.querySelector('.todo-created')?.textContent).toBe('5 минут назад');
+    expect(lines[1]?.querySelector('.todo-created')?.textContent).toBe('3 часа назад');
+    expect(lines[2]?.querySelector('.todo-created')?.textContent).toBe('2 дня назад');
   });
 
   it('некорректная dateStart ("" и "не дата") → created.hidden === true, текст пустой, иконка при этом остаётся в DOM', () => {
@@ -635,7 +636,47 @@ describe('createTodoView: подпись возраста', () => {
     expect(created1?.querySelector('svg')).not.toBeNull();
   });
 
-  it('updateAges(now): после render текст "Создана только что"; запомнить ссылки на li и на .todo-created; вызвать updateAges(new Date(NOW.getTime() + 5 * 60_000)) → текст "Создана 5 минут назад", ссылки те же (строки не перестроены), порядок детей li тот же', () => {
+  it('выполненная задача: подпись скрыта и без подсветки, даже когда она старше двух суток; updateAges её не показывает', () => {
+    const elements = makeElements();
+    const view = createTodoView(elements);
+
+    const done = { ...makeItem('Выполненная', 3 * 24 * 60), check: true, dateEnd: NOW.toISOString() };
+    view.render([done], NOW);
+
+    const created = elements.list.querySelector('.todo-created') as HTMLSpanElement | null;
+    expect(created?.hidden).toBe(true);
+    expect(created?.textContent).toBe('');
+    expect(created?.getAttribute('data-age')).toBeNull();
+
+    view.updateAges(new Date(NOW.getTime() + 60_000));
+
+    expect(elements.list.querySelector('.todo-created')).toBe(created);
+    expect(created?.hidden).toBe(true);
+    expect(created?.getAttribute('data-age')).toBeNull();
+  });
+
+  it('отметка скрывает подпись, снятие отметки возвращает её (toggleTodo создаёт новый объект — строка строится заново)', () => {
+    const elements = makeElements();
+    const view = createTodoView(elements);
+
+    const open = makeItem('Первая', 5);
+    view.render([open], NOW);
+    expect(elements.list.querySelector<HTMLSpanElement>('.todo-created')?.hidden).toBe(false);
+
+    const done = toggleTodo([open], open, NOW)?.item ?? open;
+    view.render([done], NOW);
+    expect(elements.list.children[0]?.classList.contains('done')).toBe(true);
+    expect(elements.list.querySelector<HTMLSpanElement>('.todo-created')?.hidden).toBe(true);
+
+    const reopened = toggleTodo([done], done, NOW)?.item ?? open;
+    view.render([reopened], NOW);
+    expect(elements.list.children[0]?.classList.contains('done')).toBe(false);
+    const created = elements.list.querySelector<HTMLSpanElement>('.todo-created');
+    expect(created?.hidden).toBe(false);
+    expect(created?.textContent).toBe('5 минут назад');
+  });
+
+  it('updateAges(now): после render текст "только что"; запомнить ссылки на li и на .todo-created; вызвать updateAges(new Date(NOW.getTime() + 5 * 60_000)) → текст "5 минут назад", ссылки те же (строки не перестроены), порядок детей li тот же', () => {
     const elements = makeElements();
     const view = createTodoView(elements);
     const item = makeItem('Первая');
@@ -643,12 +684,12 @@ describe('createTodoView: подпись возраста', () => {
 
     const li = elements.list.children[0] as HTMLElement;
     const created = li.querySelector('.todo-created') as HTMLSpanElement;
-    expect(created.textContent).toBe('Создана только что');
+    expect(created.textContent).toBe('только что');
 
     const later = new Date(NOW.getTime() + 5 * 60_000);
     view.updateAges(later);
 
-    expect(created.textContent).toBe('Создана 5 минут назад');
+    expect(created.textContent).toBe('5 минут назад');
     // Та же строка и та же ячейка .todo-created.
     expect(elements.list.children[0]).toBe(li);
     expect(li.querySelector('.todo-created')).toBe(created);
@@ -675,7 +716,7 @@ describe('createTodoView: подпись возраста', () => {
     // Подпись на месте.
     const body = elements.list.children[0]?.querySelector('.todo-body');
     const created = body?.querySelector('.todo-created');
-    expect(created?.textContent).toBe('Создана 5 минут назад');
+    expect(created?.textContent).toBe('5 минут назад');
   });
 
   it('itemFor(spanTodoCreated) возвращает задачу строки; isTitle(spanTodoCreated) → false', () => {
@@ -708,8 +749,496 @@ describe('createTodoView: подпись возраста', () => {
     // updateAges без первой задачи — не бросает.
     expect(() => view.updateAges(NOW)).not.toThrow();
     // Вторая задача обновлена.
-    expect(secondCreated.textContent).toBe('Создана только что');
+    expect(secondCreated.textContent).toBe('только что');
     // Первая строка удалена из DOM.
     expect(elements.list.children.length).toBe(1);
+  });
+});
+
+describe('createTodoView: подсветка возраста', () => {
+  afterEach(() => {
+    document.body.innerHTML = '';
+  });
+
+  function createdOf(list: HTMLElement, index: number): HTMLSpanElement | null {
+    return list.children[index]?.querySelector<HTMLSpanElement>('.todo-created') ?? null;
+  }
+
+  it('после render: моложе суток — без data-age; ровно сутки — без data-age; сутки и минута — warn; ровно двое суток — warn; двое суток и минута — alert', () => {
+    const elements = makeElements();
+    const view = createTodoView(elements);
+
+    view.render(
+      [
+        makeItem('Полчаса', 30),
+        makeItem('Ровно сутки', 24 * 60),
+        makeItem('Сутки и минута', 24 * 60 + 1),
+        makeItem('Ровно двое суток', 48 * 60),
+        makeItem('Двое суток и минута', 48 * 60 + 1),
+      ],
+      NOW,
+    );
+
+    expect(createdOf(elements.list, 0)?.getAttribute('data-age')).toBeNull();
+    expect(createdOf(elements.list, 1)?.getAttribute('data-age')).toBeNull();
+    expect(createdOf(elements.list, 2)?.getAttribute('data-age')).toBe('warn');
+    expect(createdOf(elements.list, 3)?.getAttribute('data-age')).toBe('warn');
+    expect(createdOf(elements.list, 4)?.getAttribute('data-age')).toBe('alert');
+  });
+
+  it('updateAges меняет подсветку вместе с текстом, не перестраивая строку: сутки назад normal → через 2 минуты warn → через сутки alert', () => {
+    const elements = makeElements();
+    const view = createTodoView(elements);
+    // Задача создана за 23 ч 59 мин до NOW.
+    const item = makeItem('Почти сутки', 24 * 60 - 1);
+    view.render([item], NOW);
+
+    const created = createdOf(elements.list, 0);
+    expect(created?.textContent).toBe('23 часа назад');
+    expect(created?.getAttribute('data-age')).toBeNull();
+
+    // Проходит 2 минуты: возраст — сутки и минута.
+    view.updateAges(new Date(NOW.getTime() + 2 * 60_000));
+    expect(createdOf(elements.list, 0)).toBe(created);
+    expect(created?.textContent).toBe('1 день назад');
+    expect(created?.getAttribute('data-age')).toBe('warn');
+
+    // Проходят ещё сутки: возраст — двое суток и минута.
+    view.updateAges(new Date(NOW.getTime() + 2 * 60_000 + 24 * 60 * 60_000));
+    expect(createdOf(elements.list, 0)).toBe(created);
+    expect(created?.textContent).toBe('2 дня назад');
+    expect(created?.getAttribute('data-age')).toBe('alert');
+
+    // Подпись и подсветка — на одном элементе: иконка часов наследует цвет подписи.
+    expect(created?.querySelector('svg.icon[data-icon="clock"]')).not.toBeNull();
+  });
+
+  it('updateAges снимает подсветку, когда возраст снова меньше порога (например, переведены часы)', () => {
+    const elements = makeElements();
+    const view = createTodoView(elements);
+    const item = makeItem('Старая', 24 * 60 + 30);
+    view.render([item], NOW);
+    expect(createdOf(elements.list, 0)?.getAttribute('data-age')).toBe('warn');
+
+    view.updateAges(new Date(NOW.getTime() - 60 * 60_000));
+
+    expect(createdOf(elements.list, 0)?.getAttribute('data-age')).toBeNull();
+  });
+
+  it('без корректной даты создания подпись скрыта и не подсвечена', () => {
+    const elements = makeElements();
+    const view = createTodoView(elements);
+
+    view.render(
+      [{ check: false, title: 'Пустая дата', dateStart: '', dateEnd: '' }],
+      NOW,
+    );
+    view.updateAges(new Date(NOW.getTime() + 5 * 86_400_000));
+
+    const created = createdOf(elements.list, 0);
+    expect(created?.hidden).toBe(true);
+    expect(created?.getAttribute('data-age')).toBeNull();
+  });
+
+  it('checkButtonFor: кнопка-отметка строки, которой принадлежит цель, — по кнопке, названию и блоку текста; вне строк — null', () => {
+    const elements = makeElements();
+    const view = createTodoView(elements);
+    view.render([makeItem('Первая'), makeItem('Вторая', 1)], NOW);
+    const first = row(elements.list, 0);
+    const second = row(elements.list, 1);
+    const body = first?.li.querySelector('.todo-body') ?? null;
+    const firstButton = first?.button ?? null;
+    const firstTitle = first?.title ?? null;
+    const secondButton = second?.button ?? null;
+    const secondTitle = second?.title ?? null;
+    if (firstButton === null || firstTitle === null || secondButton === null || secondTitle === null || body === null) {
+      throw new Error('rows not rendered');
+    }
+
+    expect(view.checkButtonFor(firstButton)).toBe(firstButton);
+    expect(view.checkButtonFor(firstTitle)).toBe(firstButton);
+    expect(view.checkButtonFor(body)).toBe(firstButton);
+    expect(view.checkButtonFor(secondTitle)).toBe(secondButton);
+    // Кнопка-отметка — не кнопка действия: её клик переключает отметку, а не правит и не удаляет.
+    expect(view.actionFor(firstButton)).toBeNull();
+
+    expect(view.checkButtonFor(elements.list)).toBeNull();
+    expect(view.checkButtonFor(document.body)).toBeNull();
+    expect(view.checkButtonFor(null)).toBeNull();
+  });
+
+  it('popCheck: кнопка-отметка задачи получает класс todo-check-pop и теряет его по окончании анимации', () => {
+    const elements = makeElements();
+    const view = createTodoView(elements);
+    const item = makeItem('Первая');
+    view.render([item], NOW);
+    const button = row(elements.list, 0)?.button;
+    if (button == null) {
+      throw new Error('row not rendered');
+    }
+    expect(button.classList.contains('todo-check-pop')).toBe(false);
+
+    view.popCheck(item);
+
+    expect(button.classList.contains('todo-check-pop')).toBe(true);
+
+    // Окончание анимации на вложенном элементе (иконке) класс не снимает — только на самой кнопке.
+    button.firstElementChild?.dispatchEvent(new Event('animationend', { bubbles: true }));
+    expect(button.classList.contains('todo-check-pop')).toBe(true);
+
+    button.dispatchEvent(new Event('animationend', { bubbles: true }));
+    expect(button.classList.contains('todo-check-pop')).toBe(false);
+
+    // Перерисовка строку не перестраивает и класс не возвращает.
+    view.render([item], NOW);
+    expect(row(elements.list, 0)?.button).toBe(button);
+    expect(button.classList.contains('todo-check-pop')).toBe(false);
+  });
+
+  it('popCheck: задача другой отрисовки (объект, которого нет в списке) ничего не делает', () => {
+    const elements = makeElements();
+    const view = createTodoView(elements);
+    view.render([makeItem('Первая')], NOW);
+
+    expect(() => view.popCheck(makeItem('Неизвестная'))).not.toThrow();
+
+    expect(row(elements.list, 0)?.button?.classList.contains('todo-check-pop')).toBe(false);
+  });
+});
+
+/** Высота строки в фейковой раскладке. */
+const ROW_H = 60;
+
+/**
+ * Фейковая раскладка списка: строки стоят одна под другой на высоте ROW_H — и по раскладке (offsetTop),
+ * и визуально (getBoundingClientRect). Смещение в `displaced` добавляется только к визуальному
+ * положению строки — так выглядит transform перетаскивания или идущая анимация.
+ */
+function fakeLayout(): { displaced: Map<Element, number> } {
+  const displaced = new Map<Element, number>();
+  const layoutTop = (element: HTMLElement): number => {
+    const parent = element.parentElement;
+    return parent === null ? 0 : Array.prototype.indexOf.call(parent.children, element) * ROW_H;
+  };
+  vi.spyOn(HTMLElement.prototype, 'offsetTop', 'get').mockImplementation(function (this: HTMLElement) {
+    return layoutTop(this);
+  });
+  vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+    return new DOMRect(0, layoutTop(this) + (displaced.get(this) ?? 0), 800, ROW_H - 4);
+  });
+  return { displaced };
+}
+
+/** Записывающая анимация: slideFrom кладёт [элемент, смещение] в slides. */
+function recordingMotion(): { motion: Motion; slides: [HTMLElement, number][] } {
+  const slides: [HTMLElement, number][] = [];
+  const motion: Motion = {
+    slideFrom(element, offsetPx) {
+      slides.push([element, offsetPx]);
+    },
+  };
+  return { motion, slides };
+}
+
+describe('createTodoView: плавный переезд строк (FLIP)', () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+    document.body.innerHTML = '';
+  });
+
+  it('отметка задачи: строка уезжает вниз с прежнего места, строки под ней подъезжают на её место', () => {
+    const elements = makeElements();
+    fakeLayout();
+    const { motion, slides } = recordingMotion();
+    const view = createTodoView(elements, { motion });
+    const first = makeItem('Первая');
+    const second = makeItem('Вторая', 1);
+    const third = makeItem('Третья', 2);
+    view.render([first, second, third], NOW);
+    // Первая отрисовка: строкам неоткуда ехать.
+    expect(slides).toEqual([]);
+
+    const result = toggleTodo([first, second, third], second, NOW);
+    view.render(result?.items ?? [], NOW);
+
+    // Порядок: Первая, Третья, Вторая (выполненная). Первая стоит на месте — не едет.
+    expect(row(elements.list, 2)?.title?.textContent).toBe('Вторая');
+    expect(row(elements.list, 2)?.li.className).toBe('todo done');
+    expect(slides).toEqual([
+      [row(elements.list, 1)?.li, ROW_H],
+      [row(elements.list, 2)?.li, -ROW_H],
+    ]);
+  });
+
+  it('снятие отметки: строка возвращается к невыполненным — вверх, остальные сдвигаются вниз', () => {
+    const elements = makeElements();
+    fakeLayout();
+    const { motion, slides } = recordingMotion();
+    const view = createTodoView(elements, { motion });
+    const open = makeItem('Открытая');
+    const firstDone = { ...makeItem('Первая выполненная', 1), check: true, dateEnd: NOW.toISOString() };
+    const secondDone = { ...makeItem('Вторая выполненная', 2), check: true, dateEnd: new Date(NOW.getTime() + 1000).toISOString() };
+    view.render([open, firstDone, secondDone], NOW);
+    slides.length = 0;
+
+    // Снятая отметка возвращает задачу в конец невыполненных — перед выполненными.
+    const undone = toggleTodo([open, firstDone, secondDone], secondDone, NOW);
+    view.render(undone?.items ?? [], NOW);
+
+    expect(elements.list.children.length).toBe(3);
+    expect(row(elements.list, 1)?.title?.textContent).toBe('Вторая выполненная');
+    expect(slides).toEqual([
+      [row(elements.list, 1)?.li, ROW_H],
+      [row(elements.list, 2)?.li, -ROW_H],
+    ]);
+  });
+
+  it('новая задача в начале: остальные строки сдвигаются вниз, новая появляется на месте', () => {
+    const elements = makeElements();
+    fakeLayout();
+    const { motion, slides } = recordingMotion();
+    const view = createTodoView(elements, { motion });
+    const first = makeItem('Первая');
+    const second = makeItem('Вторая', 1);
+    view.render([first, second], NOW);
+    const firstBefore = row(elements.list, 0)?.li;
+    const secondBefore = row(elements.list, 1)?.li;
+    slides.length = 0;
+
+    view.render([makeItem('Новая'), first, second], NOW);
+
+    expect(row(elements.list, 1)?.li).toBe(firstBefore);
+    expect(row(elements.list, 2)?.li).toBe(secondBefore);
+    expect(slides).toEqual([
+      [firstBefore, -ROW_H],
+      [secondBefore, -ROW_H],
+    ]);
+  });
+
+  it('удаление: строки ниже подъезжают вверх, строка выше стоит на месте', () => {
+    const elements = makeElements();
+    fakeLayout();
+    const { motion, slides } = recordingMotion();
+    const view = createTodoView(elements, { motion });
+    const first = makeItem('Первая');
+    const second = makeItem('Вторая', 1);
+    const third = makeItem('Третья', 2);
+    view.render([first, second, third], NOW);
+    const thirdBefore = row(elements.list, 2)?.li;
+    slides.length = 0;
+
+    view.render([first, third], NOW);
+
+    expect(elements.list.children.length).toBe(2);
+    expect(slides).toEqual([[thirdBefore, ROW_H]]);
+  });
+
+  it('правка названия: строка перестраивается на том же месте — никуда не едет', () => {
+    const elements = makeElements();
+    fakeLayout();
+    const { motion, slides } = recordingMotion();
+    const view = createTodoView(elements, { motion });
+    const first = makeItem('Первая');
+    const second = makeItem('Вторая', 1);
+    view.render([first, second], NOW);
+    slides.length = 0;
+
+    // renameTodo даёт новый объект задачи — строка строится заново, на том же месте.
+    view.render([{ ...first, title: 'Переименованная' }, second], NOW);
+
+    expect(row(elements.list, 0)?.title?.textContent).toBe('Переименованная');
+    expect(slides).toEqual([]);
+  });
+
+  it('перестановка: две строки меняются местами плавно, третья стоит', () => {
+    const elements = makeElements();
+    fakeLayout();
+    const { motion, slides } = recordingMotion();
+    const view = createTodoView(elements, { motion });
+    const first = makeItem('Первая');
+    const second = makeItem('Вторая', 1);
+    const third = makeItem('Третья', 2);
+    view.render([first, second, third], NOW);
+    const firstBefore = row(elements.list, 0)?.li;
+    const secondBefore = row(elements.list, 1)?.li;
+    slides.length = 0;
+
+    view.render([second, first, third], NOW);
+
+    // Те же элементы: строки переиспользуются, только переставляются.
+    expect(row(elements.list, 0)?.li).toBe(secondBefore);
+    expect(row(elements.list, 1)?.li).toBe(firstBefore);
+    // Вставшая выше строка начинает ниже своего нового места (положительное смещение), опустившаяся — выше.
+    expect(slides).toEqual([
+      [secondBefore, ROW_H],
+      [firstBefore, -ROW_H],
+    ]);
+  });
+
+  it('после перетаскивания строка доезжает только остаток до границы места: едет оттуда, где видна, к раскладке', () => {
+    const elements = makeElements();
+    const { displaced } = fakeLayout();
+    const { motion, slides } = recordingMotion();
+    const view = createTodoView(elements, { motion });
+    const first = makeItem('Первая');
+    const second = makeItem('Вторая', 1);
+    view.render([first, second], NOW);
+    const firstRow = row(elements.list, 0)?.li;
+    const secondRow = row(elements.list, 1)?.li;
+    if (firstRow === undefined || secondRow === undefined) {
+      throw new Error('rows not rendered');
+    }
+    // Пользователь утянул первую строку вниз на 45 px (недовёз до границы в 60), вторая сдвинута на её место.
+    displaced.set(firstRow, 45);
+    displaced.set(secondRow, -ROW_H);
+    slides.length = 0;
+
+    view.render([second, first], NOW);
+
+    // Вторая уже там, где встанет, — не едет; первая доезжает 15 px до своего нового места.
+    expect(slides).toEqual([[firstRow, 45 - ROW_H]]);
+  });
+
+  it('строка, едущая анимацией, продолжает из того места, где видна: повторная отметка не дёргает её', () => {
+    const elements = makeElements();
+    const { displaced } = fakeLayout();
+    const { motion, slides } = recordingMotion();
+    const view = createTodoView(elements, { motion });
+    const first = makeItem('Первая');
+    const second = makeItem('Вторая', 1);
+    const third = makeItem('Третья', 2);
+    const items = [first, second, third];
+    const firstDone = toggleTodo(items, first, NOW);
+    view.render(firstDone?.items ?? [], NOW);
+    const doneRow = row(elements.list, 2)?.li;
+    const thirdRow = row(elements.list, 1)?.li;
+    if (doneRow === undefined || thirdRow === undefined) {
+      throw new Error('rows not rendered');
+    }
+    // Первая ещё едет вниз (со своего места в конец списка): видна на 20 px выше места по раскладке.
+    displaced.set(doneRow, -20);
+    slides.length = 0;
+
+    // Теперь отмечена вторая: строка первой едет дальше — на одно место вверх.
+    const secondDone = toggleTodo(firstDone?.items ?? [], second, new Date(NOW.getTime() + 1000));
+    view.render(secondDone?.items ?? [], NOW);
+
+    expect(row(elements.list, 1)?.title?.textContent).toBe('Первая');
+    expect(row(elements.list, 1)?.li).toBe(doneRow);
+    // С того места, где строка видна (строка выше цели и ещё 20 px), а не с места по раскладке.
+    expect(slides).toEqual([
+      [thirdRow, ROW_H],
+      [doneRow, ROW_H - 20],
+      // Вторая была первой в списке — её строка едет через два места в конец.
+      [row(elements.list, 2)?.li, -2 * ROW_H],
+    ]);
+  });
+
+  it('две задачи с одним названием: перестроенная строка узнаётся по названию в порядке списка', () => {
+    const elements = makeElements();
+    fakeLayout();
+    const { motion, slides } = recordingMotion();
+    const view = createTodoView(elements, { motion });
+    const first = makeItem('Одно название');
+    const second = makeItem('Одно название', 1);
+    const third = makeItem('Третья', 2);
+    view.render([first, second, third], NOW);
+    slides.length = 0;
+
+    // Отмечена вторая (та же, что в items[1]): её строка едет с её же места — со второго.
+    const result = toggleTodo([first, second, third], second, NOW);
+    view.render(result?.items ?? [], NOW);
+
+    expect(row(elements.list, 2)?.title?.textContent).toBe('Одно название');
+    expect(slides).toEqual([
+      [row(elements.list, 1)?.li, ROW_H],
+      [row(elements.list, 2)?.li, -ROW_H],
+    ]);
+  });
+
+  it('сдвиг меньше пикселя не анимируется', () => {
+    const elements = makeElements();
+    const { displaced } = fakeLayout();
+    const { motion, slides } = recordingMotion();
+    const view = createTodoView(elements, { motion });
+    const first = makeItem('Первая');
+    view.render([first], NOW);
+    const firstRow = row(elements.list, 0)?.li;
+    if (firstRow === undefined) {
+      throw new Error('row not rendered');
+    }
+    displaced.set(firstRow, 0.4);
+
+    view.render([first], NOW);
+
+    expect(slides).toEqual([]);
+  });
+
+  it('без анимации (motion не передан) строки встают на места сразу', () => {
+    const elements = makeElements();
+    fakeLayout();
+    const view = createTodoView(elements);
+    const first = makeItem('Первая');
+    const second = makeItem('Вторая', 1);
+
+    const result = toggleTodo([first, second], first, NOW);
+    view.render(result?.items ?? [], NOW);
+
+    expect(row(elements.list, 1)?.li.className).toBe('todo done');
+  });
+
+  it('перестановка не уводит фокус: рукоятка после ↑ ↓ остаётся в фокусе', () => {
+    const elements = makeElements();
+    fakeLayout();
+    const { motion } = recordingMotion();
+    const view = createTodoView(elements, { motion });
+    const first = makeItem('Первая');
+    const second = makeItem('Вторая', 1);
+    view.render([first, second], NOW);
+    const handle = row(elements.list, 0)?.li.querySelector<HTMLElement>('.todo-drag') ?? null;
+    if (handle === null) {
+      throw new Error('handle not rendered');
+    }
+    const items = [first, second];
+    view.onReorder((item, before) => {
+      view.render(moveTodo(items, item, before), NOW);
+    });
+    handle.focus();
+
+    handle.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true, cancelable: true }));
+
+    expect(row(elements.list, 1)?.title?.textContent).toBe('Первая');
+    expect(document.activeElement).toBe(handle);
+  });
+
+  it('перерисовка не переставляет строки, стоящие на своих местах: правка с фокусом в поле не прерывается', () => {
+    const elements = makeElements();
+    const { motion } = recordingMotion();
+    const view = createTodoView(elements, { motion });
+    const first = makeItem('Первая');
+    const second = makeItem('Вторая', 1);
+    view.render([first, second], NOW);
+    const secondRow = row(elements.list, 1)?.li;
+    const firstButton = row(elements.list, 0)?.button;
+    if (secondRow === undefined || firstButton == null) {
+      throw new Error('rows not rendered');
+    }
+    const insertBefore = vi.spyOn(elements.list, 'insertBefore');
+    view.beginEdit(second);
+    const input = secondRow.querySelector('input');
+    if (input === null) {
+      throw new Error('edit input not rendered');
+    }
+    expect(document.activeElement).toBe(input);
+
+    // Добавление задачи в начало: новая строка вставлена, остальные не тронуты — фокус остаётся в поле правки.
+    view.render([makeItem('Новая'), first, second], NOW);
+
+    expect(insertBefore).toHaveBeenCalledTimes(1);
+    expect(insertBefore.mock.calls[0]?.[0]).toBe(row(elements.list, 0)?.li);
+    expect(document.activeElement).toBe(input);
+    expect(view.isEditing()).toBe(true);
+    expect(view.itemFor(input)).toBe(second);
+    view.endEdit();
   });
 });

@@ -4,6 +4,36 @@ import { describe, expect, it } from 'vitest';
 /** Разметка настоящей страницы — без скрипта. */
 const HTML: string = readFileSync('plan.html', 'utf8');
 
+/** Часть разметки от одного маркера до другого: так получаются панели, внутри которых есть свои `<section>`. */
+function between(start: string, end: string): string {
+  const from = HTML.indexOf(start);
+  const to = HTML.indexOf(end, from);
+  return from === -1 || to === -1 ? '' : HTML.slice(from, to);
+}
+
+/**
+ * Свёрнутый блок текста списка: кнопка-заголовок «Изменить …» со стрелкой и скрытое тело,
+ * внутри которого — label, поле и подсказка формата. `fieldId` — id поля внутри тела.
+ */
+function expectCollapsedEditor(panel: string, editorId: string, fieldId: string, title: string): void {
+  const toggle = new RegExp(
+    `<button\\s+id="${editorId}-toggle"\\s+class="list-editor-toggle"\\s+type="button"\\s+aria-expanded="false"\\s+aria-controls="${editorId}-body"\\s*>`,
+  ).exec(panel)?.[0];
+  expect(toggle, 'кнопка-заголовок').toBeDefined();
+  expect(panel).toMatch(new RegExp(`<i data-lucide="chevron-down" aria-hidden="true"></i\\s*>`));
+  expect(panel).toContain(`<span class="list-editor-title">${title}</span>`);
+
+  const bodyOpen = new RegExp(`<div id="${editorId}-body" class="list-editor-body" hidden>`).exec(panel)?.[0];
+  expect(bodyOpen, 'тело блока').toBeDefined();
+  const body = panel.slice(panel.indexOf(bodyOpen ?? '<none>'));
+  expect(body).toContain(`for="${fieldId}"`);
+  expect(body).toContain(`id="${fieldId}"`);
+  expect(body).toMatch(/<p class="hint">Формат строки:/);
+
+  // Заголовок — перед телом; тело скрыто по умолчанию: поле не показывается, пока его не откроют.
+  expect(panel.indexOf(`${editorId}-toggle`)).toBeLessThan(panel.indexOf(bodyOpen ?? ''));
+}
+
 describe('page markup: accessibility and regions', () => {
   it('starts with a skip link to the content, and the content can take focus', () => {
     const body = /<body>([\s\S]*?)<main/.exec(HTML)?.[1] ?? '';
@@ -116,5 +146,28 @@ describe('page markup: accessibility and regions', () => {
     expect(HTML).toContain('id="auth-side-cloud-sections"');
     expect(HTML).toContain('id="auth-conflict-local"');
     expect(HTML).toContain('id="auth-conflict-cloud"');
+  });
+
+  it('hides the schedule text under a collapsed block after the event lists and before the warnings', () => {
+    const panel = between('id="panel-schedule"', 'id="panel-todo"');
+
+    expectCollapsedEditor(panel, 'schedule-editor', 'input', 'Изменить расписание');
+    expect(panel).toContain('class="list-input schedule-input"');
+    // Поле — под списком будущих событий и блоком прошедших; предупреждение и проблемы — вне блока.
+    const order = ['id="events"', 'id="events-empty"', 'id="events-past"', 'schedule-editor-toggle', 'id="storage-warning"', 'id="issues"'];
+    const positions = order.map((marker) => panel.indexOf(marker));
+    expect(positions.every((position) => position > -1)).toBe(true);
+    expect(positions).toEqual([...positions].sort((a, b) => a - b));
+  });
+
+  it('hides the shopping text under a collapsed block after the product list and before the warnings', () => {
+    const panel = between('id="panel-shopping"', '<dialog id="auth-dialog"');
+
+    expectCollapsedEditor(panel, 'shopping-editor', 'shopping-input', 'Изменить список');
+    expect(panel).toContain('class="list-input purchases-input"');
+    const order = ['id="shopping-copy"', 'id="shopping-list"', 'id="shopping-empty"', 'shopping-editor-toggle', 'id="shopping-storage-warning"', 'id="shopping-issues"'];
+    const positions = order.map((marker) => panel.indexOf(marker));
+    expect(positions.every((position) => position > -1)).toBe(true);
+    expect(positions).toEqual([...positions].sort((a, b) => a - b));
   });
 });

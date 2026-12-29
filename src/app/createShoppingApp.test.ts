@@ -1239,7 +1239,7 @@ describe('createShoppingApp: delete, units and renaming with the real view', () 
     return toastShow.mock.calls.map((call) => call[0].text);
   }
 
-  function startApp(): ShoppingApp {
+  function startApp(focusInput?: () => void): ShoppingApp {
     const issues = document.createElement('div');
     const storageWarning = document.createElement('p');
     const copyNotice = document.createElement('p');
@@ -1259,6 +1259,7 @@ describe('createShoppingApp: delete, units and renaming with the real view', () 
       },
       clipboard: { writeText: async () => ({ ok: true }) },
       undo,
+      focusInput,
       view: createShoppingView({
         list,
         selectAllButton,
@@ -1347,6 +1348,36 @@ describe('createShoppingApp: delete, units and renaming with the real view', () 
 
     expect(document.activeElement).toBe(input);
     expect(app.items()).toEqual([]);
+  });
+
+  it('with focusInput the request goes to it: the field may be hidden under a collapsed block', () => {
+    app.stop();
+    stored = null;
+    const focusInput = vi.fn<() => void>();
+    app = startApp(focusInput);
+    type('огурцы - 1 кг');
+    const button = deleteButtonOf('огурцы');
+    button.focus();
+
+    click(button);
+
+    // Поле само фокус не получает: показать его (раскрыть блок «Изменить список») должен хук.
+    expect(focusInput).toHaveBeenCalledTimes(1);
+    expect(document.activeElement).not.toBe(input);
+    expect(app.items()).toEqual([]);
+  });
+
+  it('focusInput is not asked while a neighbouring product takes the focus', () => {
+    app.stop();
+    const focusInput = vi.fn<() => void>();
+    app = startApp(focusInput);
+    const button = deleteButtonOf('молоко');
+    button.focus();
+
+    click(button);
+
+    expect(focusInput).not.toHaveBeenCalled();
+    expect(document.activeElement).toBe(rowOf('хлеб').querySelector('.purchase-check'));
   });
 
   it('a unit typed in the row rewrites the line and the storage, without redrawing the list', () => {

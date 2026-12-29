@@ -87,6 +87,102 @@ export function resolveSyncConflict(
   return 'ask';
 }
 
+/**
+ * След прошлой сверки: с какой версией облака данные браузера совпадали в последний раз.
+ * По нему расхождение решается без вопроса пользователю: облако с тех пор не менялось —
+ * изменились только данные браузера, они и уходят в облако; не менялись данные браузера —
+ * изменилось только облако, оно и загружается. Изменились обе стороны — решает пользователь.
+ */
+export interface SyncAnchor {
+  /** Пользователь, с чьим облаком сверялись данные: след другого пользователя не подходит. */
+  readonly userId: string;
+  /** Момент сохранения облачной конфигурации (`updatedAt` сервера, ISO-строка), с которым данные сверены. */
+  readonly cloudUpdatedAt: string;
+  /** Значения данных браузера по ключам конфигурации на момент сверки — менялись ли они с тех пор. */
+  readonly values: ReadonlyMap<string, string>;
+}
+
+/**
+ * Читает след сверки из текста хранилища. Не объект, поле не того типа или values не объект —
+ * null (сверки не было); внутри values остаются только строковые значения.
+ */
+export function parseSyncAnchor(text: string | null): SyncAnchor | null {
+  if (!text) {
+    return null;
+  }
+  let root: unknown;
+  try {
+    root = JSON.parse(text);
+  }
+  catch {
+    return null;
+  }
+  if (typeof root !== 'object' || root === null || Array.isArray(root)) {
+    return null;
+  }
+  const record = root as Record<string, unknown>;
+  const userId = record['userId'];
+  const cloudUpdatedAt = record['cloudUpdatedAt'];
+  const rawValues = record['values'];
+  if (typeof userId !== 'string' || typeof cloudUpdatedAt !== 'string' || !isRecord(rawValues)) {
+    return null;
+  }
+  const values = new Map<string, string>();
+  for (const [key, value] of Object.entries(rawValues)) {
+    if (typeof value === 'string') {
+      values.set(key, value);
+    }
+  }
+  return { userId, cloudUpdatedAt, values };
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+/** Текст хранилища для следа сверки — то, что читает parseSyncAnchor. */
+export function serializeSyncAnchor(anchor: SyncAnchor): string {
+  return JSON.stringify({
+    userId: anchor.userId,
+    cloudUpdatedAt: anchor.cloudUpdatedAt,
+    values: Object.fromEntries(anchor.values),
+  });
+}
+
+/** Один и тот же момент времени: строкой или с точностью до миллисекунды. */
+function sameTimestamp(a: string, b: string): boolean {
+  if (a === b) {
+    return true;
+  }
+  const left = parseTimestamp(a);
+  const right = parseTimestamp(b);
+  return left !== null && left === right;
+}
+
+/**
+ * Решает расхождение данных браузера и облака по следу прошлой сверки — без вопроса пользователю.
+ * Вызывается только тогда, когда данные различаются (resolveSyncConflict → ask).
+ *
+ * 'upload' — облако с прошлой сверки не менялось (та же версия cloudUpdatedAt): новее данные
+ * браузера, они и сохраняются в облако. 'download' — данные браузера с прошлой сверки не менялись
+ * (совпадают со следом по смыслу): новее облако, оно и загружается. null — изменились обе стороны
+ * или у облака нет версии: решает пользователь.
+ */
+export function resolveSyncByAnchor(
+  keys: readonly string[],
+  local: ReadonlyMap<string, string | null>,
+  anchor: SyncAnchor,
+  cloudUpdatedAt: string | null,
+): 'upload' | 'download' | null {
+  if (cloudUpdatedAt !== null && sameTimestamp(anchor.cloudUpdatedAt, cloudUpdatedAt)) {
+    return 'upload';
+  }
+  if (configValuesMatch(keys, local, anchor.values)) {
+    return 'download';
+  }
+  return null;
+}
+
 /** Подпись статуса синхронизации для индикатора аккаунта. */
 export function syncStatusLabel(status: SyncStatus): string {
   switch (status) {

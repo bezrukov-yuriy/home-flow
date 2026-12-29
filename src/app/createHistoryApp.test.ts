@@ -91,7 +91,7 @@ describe('createHistoryApp', () => {
   let saveHistory: Mock<HistoryStorage['save']>;
   let historyStorage: HistoryStorage;
   let view: {
-    render: Mock<(versions: readonly HistoryVersion[], now: Date) => void>;
+    render: Mock<(versions: readonly HistoryVersion[], now: Date, current: ReadonlyMap<string, string | null> | null) => void>;
     open: Mock<() => void>;
     close: Mock<() => void>;
     isOpen: Mock<() => boolean>;
@@ -352,7 +352,7 @@ describe('createHistoryApp', () => {
     expect(versions[2]?.availability).toBe('missing');
   });
 
-  it('open renders the versions with the current time and opens the window', () => {
+  it('open renders the versions with the current time and the current data for the preview, and opens the window', () => {
     threeStates();
 
     app.open();
@@ -360,6 +360,8 @@ describe('createHistoryApp', () => {
     expect(view.render).toHaveBeenCalledTimes(1);
     expect(view.render.mock.calls[0]?.[1]).toBe(clock.now());
     expect(view.render.mock.calls[0]?.[0].length).toBe(HISTORY_TIERS.length);
+    // Предпросмотр в окне сравнивает версии с текущими данными хранилища
+    expect(view.render.mock.calls[0]?.[2]).toEqual(new Map(KEYS.map((key) => [key, mem.getItem(key)] as const)));
     expect(view.open).toHaveBeenCalledTimes(1);
   });
 

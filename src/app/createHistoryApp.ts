@@ -167,7 +167,8 @@ export function createHistoryApp(deps: HistoryAppDependencies): HistoryApp {
     },
 
     open() {
-      deps.view.render(app.versions(), deps.clock.now());
+      // Предпросмотр в окне сравнивает каждую версию с текущими данными — их и получает представление.
+      deps.view.render(app.versions(), deps.clock.now(), deps.storage.readAll(deps.keys));
       deps.view.open();
     },
 

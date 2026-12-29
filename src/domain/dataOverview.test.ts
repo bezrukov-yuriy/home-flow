@@ -3,12 +3,15 @@ import {
   NO_VISIBLE_DIFFERENCE,
   countItems,
   diffSections,
+  diffTaskPairs,
   itemDetails,
   itemName,
   itemNames,
   overviewSections,
   parseItems,
+  restoreChanges,
   sectionDifferenceLines,
+  taskDiffRows,
 } from './dataOverview';
 import type { ConfigSection, SectionDifference } from './dataOverview';
 
@@ -434,5 +437,369 @@ describe('sectionDifferenceLines', () => {
 
   it('the common explanation names order and dates', () => {
     expect(NO_VISIBLE_DIFFERENCE).toBe('Записи те же — отличается только порядок или даты');
+  });
+});
+
+describe('diffTaskPairs и taskDiffRows — задачи в окне конфликта', () => {
+  const task = (check: boolean, title: string, dateStart = '2026-12-15T09:00:00.000Z', dateEnd = ''): unknown => ({
+    check, title, dateStart, dateEnd,
+  });
+
+  const event = (title: string, time: string, icon = ''): unknown => ({ title, time, icon });
+  const product = (name: string, count: number): unknown => ({ name, count, unit: '', check: false });
+  const str = (s: string): unknown => s;
+
+  it('a task only in local returns local with done:false and cloud:null', () => {
+    const localItems = [task(false, 'Купить молоко')];
+    const cloudItems: unknown[] = [];
+
+    const result = diffTaskPairs(localItems, cloudItems);
+    expect(result).toEqual([{ title: 'Купить молоко', local: { done: false }, cloud: null }]);
+  });
+
+  it('a task only in cloud returns local:null and cloud with done:true', () => {
+    const localItems: unknown[] = [];
+    const cloudItems = [task(true, 'Полить цветы')];
+
+    const result = diffTaskPairs(localItems, cloudItems);
+    expect(result).toEqual([{ title: 'Полить цветы', local: null, cloud: { done: true } }]);
+  });
+
+  it('a pair with different check shows both sides', () => {
+    const localItems = [task(true, 'Позвонить врачу')];
+    const cloudItems = [task(false, 'Позвонить врачу')];
+
+    const result = diffTaskPairs(localItems, cloudItems);
+    expect(result).toEqual([{ title: 'Позвонить врачу', local: { done: true }, cloud: { done: false } }]);
+  });
+
+  it('a pair with the same check but different dates does not appear in result', () => {
+    const localItems = [task(false, 'A', '2026-12-01T09:00:00.000Z')];
+    const cloudItems = [task(false, 'A', '2026-12-02T09:00:00.000Z')];
+
+    const result = diffTaskPairs(localItems, cloudItems);
+    expect(result).toEqual([]);
+  });
+
+  it('schedule events and products are not treated as tasks', () => {
+    const localItems = [event('встать', '09:00', '🌅'), product('огурцы', 2)];
+    const cloudItems: unknown[] = [];
+
+    const result = diffTaskPairs(localItems, cloudItems);
+    expect(result).toEqual([]);
+  });
+
+  it('strings in the array are ignored', () => {
+    const localItems = [str('купить хлеб'), task(false, 'Помыть посуду')];
+    const cloudItems: unknown[] = [];
+
+    const result = diffTaskPairs(localItems, cloudItems);
+    expect(result).toEqual([{ title: 'Помыть посуду', local: { done: false }, cloud: null }]);
+  });
+
+  it('two tasks with the same name: first pairs with first free cloud match, the second is only-local', () => {
+    // local: A(done false), A(done true); cloud: A(done true)
+    const localItems = [task(false, 'A'), task(true, 'A')];
+    const cloudItems = [task(true, 'A')];
+
+    const result = diffTaskPairs(localItems, cloudItems);
+    // First local A pairs with cloud A — both done:true? No: local done=false, cloud done=true → changed pair
+    // Second local A has no free cloud match → only-local
+    expect(result).toEqual([
+      { title: 'A', local: { done: false }, cloud: { done: true } },
+      { title: 'A', local: { done: true }, cloud: null },
+    ]);
+  });
+
+  it('order: local tasks first in their order, then only-cloud tasks in cloud order', () => {
+    const localItems = [task(false, 'B'), task(true, 'A')];
+    const cloudItems = [task(true, 'C'), task(false, 'D')];
+
+    const result = diffTaskPairs(localItems, cloudItems);
+    // No names match → all are only-local/only-cloud
+    // Local order first, then cloud order
+    expect(result).toEqual([
+      { title: 'B', local: { done: false }, cloud: null },
+      { title: 'A', local: { done: true }, cloud: null },
+      { title: 'C', local: null, cloud: { done: true } },
+      { title: 'D', local: null, cloud: { done: false } },
+    ]);
+  });
+
+  it('taskDiffRows: added on local side', () => {
+    const tasks = [{ title: 'Купить молоко', local: { done: false }, cloud: null }];
+    const localRows = taskDiffRows(tasks, 'local');
+    expect(localRows).toEqual([
+      { kind: 'added', title: 'Купить молоко', done: false, note: 'есть только в браузере' },
+    ]);
+    const cloudRows = taskDiffRows(tasks, 'cloud');
+    expect(cloudRows).toEqual([
+      { kind: 'removed', title: 'Купить молоко', done: false, note: 'есть только в браузере' },
+    ]);
+  });
+
+  it('taskDiffRows: removed (only in cloud)', () => {
+    const tasks = [{ title: 'Полить цветы', local: null, cloud: { done: true } }];
+    const localRows = taskDiffRows(tasks, 'local');
+    expect(localRows).toEqual([
+      { kind: 'removed', title: 'Полить цветы', done: true, note: 'есть только в облаке' },
+    ]);
+    const cloudRows = taskDiffRows(tasks, 'cloud');
+    expect(cloudRows).toEqual([
+      { kind: 'added', title: 'Полить цветы', done: true, note: 'есть только в облаке' },
+    ]);
+  });
+
+  it('taskDiffRows: changed (different check)', () => {
+    const tasks = [{ title: 'Позвонить врачу', local: { done: true }, cloud: { done: false } }];
+    const localRows = taskDiffRows(tasks, 'local');
+    expect(localRows).toEqual([
+      { kind: 'changed', title: 'Позвонить врачу', done: true, note: 'в браузере выполнена, в облаке не выполнена' },
+    ]);
+    const cloudRows = taskDiffRows(tasks, 'cloud');
+    expect(cloudRows).toEqual([
+      { kind: 'changed', title: 'Позвонить врачу', done: false, note: 'в облаке не выполнена, в браузере выполнена' },
+    ]);
+  });
+
+  it('diffSections with a tasks section includes the tasks key', () => {
+    const sections: ConfigSection[] = [
+      { key: 'todo-list', label: 'Задачи', tasks: true },
+    ];
+    const local = new Map<string, string | null>([
+      ['todo-list', '[{"check":false,"title":"A"},{"check":true,"title":"B"}]'],
+    ]);
+    const cloud = new Map<string, string>([
+      ['todo-list', '[{"check":true,"title":"A"},{"check":false,"title":"C"}]'],
+    ]);
+
+    const result = diffSections(sections, local, cloud);
+    const row = notNull(result[0]);
+    expect('tasks' in row).toBe(true);
+    expect(row.tasks).toEqual([
+      { title: 'A', local: { done: false }, cloud: { done: true } },
+      { title: 'B', local: { done: true }, cloud: null },
+      { title: 'C', local: null, cloud: { done: false } },
+    ]);
+  });
+
+  it('diffSections without a tasks flag does not include the tasks key', () => {
+    const sections: ConfigSection[] = [
+      { key: 'day-schedule', label: 'Расписание' },
+    ];
+    const local = new Map<string, string | null>([
+      ['day-schedule', '[{"time":"09:00","title":"встать"}]'],
+    ]);
+    const cloud = new Map<string, string>([
+      ['day-schedule', '[{"time":"08:00","title":"встать"}]'],
+    ]);
+
+    const result = diffSections(sections, local, cloud);
+    const row = notNull(result[0]);
+    expect('tasks' in row).toBe(false);
+  });
+
+  it('diffSections with a tasks section where only dates differ: tasks is empty but changed is true', () => {
+    const sections: ConfigSection[] = [
+      { key: 'todo-list', label: 'Задачи', tasks: true },
+    ];
+    const local = new Map<string, string | null>([
+      ['todo-list', '[{"check":false,"title":"A","dateStart":"2026-12-01"}]'],
+    ]);
+    const cloud = new Map<string, string>([
+      ['todo-list', '[{"check":false,"title":"A","dateStart":"2026-12-02"}]'],
+    ]);
+
+    const result = diffSections(sections, local, cloud);
+    const row = notNull(result[0]);
+    expect(row.changed).toBe(true);
+    expect('tasks' in row).toBe(true);
+    expect(row.tasks).toEqual([]);
+  });
+});
+
+describe('restoreChanges', () => {
+  const sections: ConfigSection[] = [
+    { key: 'day-schedule', label: 'Расписание' },
+    { key: 'todo-list', label: 'Задачи', tasks: true },
+    { key: 'shopping-list', label: 'Покупки' },
+  ];
+
+  /** Текст списка задач: [название, выполнена]. */
+  function todos(...items: Array<[string, boolean]>): string {
+    return JSON.stringify(items.map(([title, check]) => ({ check, title, dateStart: '2026-12-15T09:00:00.000Z', dateEnd: '' })));
+  }
+
+  function product(name: string, count: number, unit: string, check = false): string {
+    return JSON.stringify([{ name, count, unit, check }]);
+  }
+
+  it('lists only the changed sections, in the order of sections', () => {
+    const current = new Map<string, string | null>([
+      ['day-schedule', '[{"icon":"🌅","title":"встать","time":"09:00"}]'],
+      ['todo-list', todos(['A', false])],
+      ['shopping-list', product('огурцы', 1, 'кг')],
+    ]);
+    const version = new Map<string, string | null>([
+      ['day-schedule', '[{"icon":"","title":"встать","time":"08:00"}]'],
+      ['todo-list', todos(['A', true])],
+      ['shopping-list', product('огурцы', 1, 'кг')],
+    ]);
+
+    const result = restoreChanges(sections, current, version);
+
+    expect(result.map((section) => section.key)).toEqual(['day-schedule', 'todo-list']);
+    expect(result.map((section) => section.label)).toEqual(['Расписание', 'Задачи']);
+  });
+
+  it('a section without task rows: added, removed and changed records in that order, without a check state', () => {
+    const current = new Map<string, string | null>([
+      ['shopping-list', '[{"name":"огурцы","count":1,"unit":"кг","check":false},{"name":"молоко","count":5,"unit":"л","check":false}]'],
+    ]);
+    const version = new Map<string, string | null>([
+      ['shopping-list', '[{"name":"молоко","count":3,"unit":"л","check":false},{"name":"хлеб","count":1,"unit":"шт","check":false}]'],
+    ]);
+
+    const result = restoreChanges([notNull(sections[2])], current, version);
+
+    expect(result).toEqual([
+      {
+        key: 'shopping-list',
+        label: 'Покупки',
+        changes: [
+          { kind: 'added', title: 'хлеб', done: null, note: 'появится' },
+          { kind: 'removed', title: 'огурцы', done: null, note: 'исчезнет' },
+          { kind: 'changed', title: 'молоко', done: null, note: 'сейчас 5 л, в версии 3 л' },
+        ],
+      },
+    ]);
+  });
+
+  it('a changed product compares the amount and the "куплено" flag', () => {
+    const current = new Map<string, string | null>([
+      ['shopping-list', '[{"name":"яйца","count":10,"unit":"","check":false},{"name":"сыр","count":200,"unit":"г","check":false}]'],
+    ]);
+    const version = new Map<string, string | null>([
+      ['shopping-list', '[{"name":"яйца","count":10,"unit":"","check":true},{"name":"сыр","count":300,"unit":"г","check":true}]'],
+    ]);
+
+    const result = restoreChanges([notNull(sections[2])], current, version);
+    const changes = notNull(result[0]).changes;
+
+    expect(changes).toEqual([
+      { kind: 'changed', title: 'яйца', done: null, note: 'сейчас 10, в версии 10, куплено' },
+      { kind: 'changed', title: 'сыр', done: null, note: 'сейчас 200 г, в версии 300 г, куплено' },
+    ]);
+  });
+
+  it('a tasks section: the check state is what the task becomes after the restore; a vanishing task keeps its current state', () => {
+    const current = new Map<string, string | null>([
+      ['todo-list', todos(['A', false], ['B', true])],
+    ]);
+    const version = new Map<string, string | null>([
+      ['todo-list', todos(['A', true], ['C', false])],
+    ]);
+
+    const result = restoreChanges([notNull(sections[1])], current, version);
+
+    expect(result).toEqual([
+      {
+        key: 'todo-list',
+        label: 'Задачи',
+        changes: [
+          { kind: 'added', title: 'C', done: false, note: 'появится' },
+          { kind: 'removed', title: 'B', done: true, note: 'исчезнет' },
+          { kind: 'changed', title: 'A', done: true, note: 'сейчас не выполнена, в версии выполнена' },
+        ],
+      },
+    ]);
+  });
+
+  it('a changed task the restore marks as not done carries done: false', () => {
+    const current = new Map<string, string | null>([
+      ['todo-list', todos(['A', true])],
+    ]);
+    const version = new Map<string, string | null>([
+      ['todo-list', todos(['A', false])],
+    ]);
+
+    const changes = notNull(restoreChanges([notNull(sections[1])], current, version)[0]).changes;
+
+    expect(changes).toEqual([
+      { kind: 'changed', title: 'A', done: false, note: 'сейчас выполнена, в версии не выполнена' },
+    ]);
+  });
+
+  it('a tasks section where only dates differ: the section is listed with no changes', () => {
+    const current = new Map<string, string | null>([
+      ['todo-list', '[{"check":false,"title":"A","dateStart":"2026-12-01T00:00:00.000Z","dateEnd":""}]'],
+    ]);
+    const version = new Map<string, string | null>([
+      ['todo-list', '[{"check":false,"title":"A","dateStart":"2026-12-02T00:00:00.000Z","dateEnd":""}]'],
+    ]);
+
+    const result = restoreChanges([notNull(sections[1])], current, version);
+
+    expect(result).toEqual([{ key: 'todo-list', label: 'Задачи', changes: [] }]);
+    expect(NO_VISIBLE_DIFFERENCE.length).toBeGreaterThan(0);
+  });
+
+  it('a schedule event is named «time title» and the changed row compares the labels', () => {
+    const current = new Map<string, string | null>([
+      ['day-schedule', '[{"icon":"🌅","title":"встать","time":"09:00"},{"icon":"🚿","title":"душ","time":"09:15"}]'],
+    ]);
+    const version = new Map<string, string | null>([
+      ['day-schedule', '[{"icon":"","title":"встать","time":"09:00"},{"icon":"🏋️","title":"зарядка","time":"07:00"}]'],
+    ]);
+
+    const changes = notNull(restoreChanges([notNull(sections[0])], current, version)[0]).changes;
+
+    expect(changes).toEqual([
+      { kind: 'added', title: '07:00 зарядка', done: null, note: 'появится' },
+      { kind: 'removed', title: '09:15 душ', done: null, note: 'исчезнет' },
+      { kind: 'changed', title: '09:00 встать', done: null, note: 'сейчас метка 🌅, в версии без метки' },
+    ]);
+  });
+
+  it('empty current data: every record of the version is added', () => {
+    const current = new Map<string, string | null>([
+      ['todo-list', null],
+    ]);
+    const version = new Map<string, string | null>([
+      ['todo-list', todos(['A', false], ['B', true])],
+    ]);
+
+    const changes = notNull(restoreChanges([notNull(sections[1])], current, version)[0]).changes;
+
+    expect(changes).toEqual([
+      { kind: 'added', title: 'A', done: false, note: 'появится' },
+      { kind: 'added', title: 'B', done: true, note: 'появится' },
+    ]);
+  });
+
+  it('empty current data and an empty version: no sections', () => {
+    const current = new Map<string, string | null>([
+      ['todo-list', null],
+      ['shopping-list', '[]'],
+    ]);
+    const version = new Map<string, string | null>([
+      ['todo-list', '[]'],
+      ['shopping-list', null],
+    ]);
+
+    expect(restoreChanges(sections, current, version)).toEqual([]);
+  });
+
+  it('records without a name are not listed, but their section counts as changed', () => {
+    const current = new Map<string, string | null>([
+      ['shopping-list', '[""]'],
+    ]);
+    const version = new Map<string, string | null>([
+      ['shopping-list', '[]'],
+    ]);
+
+    expect(restoreChanges([notNull(sections[2])], current, version)).toEqual([
+      { key: 'shopping-list', label: 'Покупки', changes: [] },
+    ]);
   });
 });

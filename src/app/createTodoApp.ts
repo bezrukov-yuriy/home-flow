@@ -3,6 +3,7 @@ import {
   addTodo,
   moveTodo,
   msUntilCreatedAgoChanges,
+  openTodoCount,
   parseTodos,
   pruneTodos,
   removeTodo,
@@ -18,6 +19,8 @@ import type { ConfirmDialog } from '../services/confirm';
 import type { TodoStorage } from '../services/storage';
 import type { Ticker } from '../services/ticker';
 import type { VisibilitySource } from '../services/visibility';
+import type { TabBadge } from '../ui/tabBadge';
+import type { Confetti } from '../ui/confetti';
 import type { TodoView } from '../ui/todoView';
 import type { Undo } from './createUndo';
 import { isToggleClick } from './toggleClick';
@@ -64,10 +67,20 @@ export interface TodoAppDependencies {
   /** Отмена последнего разрушающего действия; без неё удаление не отменяется. */
   readonly undo?: Undo;
   /**
-   * Ждёт ближайшей смены подписи возраста «Создана …»: пока страница открыта, подписи задач
+   * Ждёт ближайшей смены подписи возраста («2 часа назад»): пока страница открыта, подписи задач
    * стареют без перерисовки списка. Без тикера они обновляются только при перерисовке.
    */
   readonly ticker?: Ticker;
+  /**
+   * Счётчик невыполненных задач на кнопке вкладки (`ui/tabBadge.ts`): обновляется при каждой
+   * перерисовке списка. Без него счётчика на вкладке нет.
+   */
+  readonly badge?: TabBadge;
+  /**
+   * Хлопушка (`ui/confetti.ts`): салют конфетти из нажатой кнопки-отметки, когда задача
+   * отмечена выполненной. Без неё отметка проходит без салюта.
+   */
+  readonly confetti?: Confetti;
 }
 
 /** Зависимости для создания приложения ежедневных задач. */
@@ -171,9 +184,10 @@ function createTaskListApp(deps: TodoAppDependencies, rules: TodoRules, tracking
     deps.view.setStorageWarning(!saved);
   }
 
-  /** Перерисовывает список с текущим временем (подписи возраста) и ждёт ближайшей их смены. */
+  /** Перерисовывает список с текущим временем (подписи возраста), обновляет счётчик на вкладке и ждёт ближайшей смены подписей. */
   function draw(): void {
     deps.view.render(items, deps.clock.now());
+    deps.badge?.set(openTodoCount(items));
     followTime();
   }
 
@@ -273,7 +287,12 @@ function createTaskListApp(deps: TodoAppDependencies, rules: TodoRules, tracking
     }
   }
 
-  function toggle(target: TodoItem): void {
+  /**
+   * Переключает отметку задачи. Выполненная задача — праздник: из нажатой кнопки-отметки
+   * вылетает салют конфетти, а кнопка-отметка строки на новом месте (в конце списка)
+   * подпрыгивает. Снятая отметка ничего не празднует. anchor — кнопка-отметка нажатой строки.
+   */
+  function toggle(target: TodoItem, anchor: HTMLElement | null): void {
     const active = deps.list.ownerDocument.activeElement;
     const hadFocus = active !== null && deps.list.contains(active);
     const result = toggleTodo(items, target, deps.clock.now());
@@ -282,7 +301,16 @@ function createTaskListApp(deps: TodoAppDependencies, rules: TodoRules, tracking
     }
     items = result.items;
     persist();
+    // Салют — до перерисовки: строка выполненной задачи строится заново на другом месте,
+    // а бумажки вылетают из той кнопки, которую нажали, — пока она ещё в документе.
+    const done = result.item.check;
+    if (done && anchor !== null) {
+      deps.confetti?.burst(anchor);
+    }
     draw();
+    if (done) {
+      deps.view.popCheck(result.item);
+    }
     if (hadFocus) {
       deps.view.focusCheck(result.item);
     }
@@ -316,8 +344,9 @@ function createTaskListApp(deps: TodoAppDependencies, rules: TodoRules, tracking
 
   /**
    * Ждёт ближайшего изменения списка, пока страница открыта: для ежедневных задач — полуночи
-   * (в новый день отметки сбрасываются), для всякой задачи с корректной датой создания — момента,
-   * когда её подпись возраста «Создана …» должна измениться. Берётся более ранний из них.
+   * (в новый день отметки сбрасываются), для всякой невыполненной задачи с корректной датой создания —
+   * момента, когда её подпись возраста («2 часа назад») должна измениться (у выполненных подписи нет).
+   * Берётся более ранний из них.
    * Новое расписание заменяет прежнее; ждать нечего — прежнее отменяется.
    */
   function followTime(): void {
@@ -387,7 +416,7 @@ function createTaskListApp(deps: TodoAppDependencies, rules: TodoRules, tracking
         }
         const target = deps.view.itemFor(event.target);
         if (target !== null) {
-          toggle(target);
+          toggle(target, deps.view.checkButtonFor(event.target));
         }
       };
       deps.list.addEventListener('click', listListener);

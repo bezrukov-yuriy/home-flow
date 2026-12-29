@@ -127,7 +127,7 @@ export function addTodo(
   return sortTodos([item, ...items]);
 }
 
-/** До скольких дней возраст задачи показывается в днях («Создана 12 дней назад»); старше — датой создания. */
+/** До скольких дней возраст задачи показывается в днях («12 дней назад»); старше — датой создания. */
 export const TODO_AGE_DAYS = 30;
 
 /** Момент создания задачи; null — дата записи отсутствует или некорректна. */
@@ -137,22 +137,94 @@ function createdAt(item: TodoItem): Date | null {
 }
 
 /**
- * Подпись возраста задачи — сколько прошло с её создания: «Создана только что», «Создана 5 минут назад»,
- * «Создана 2 часа назад», «Создана 3 дня назад» — до TODO_AGE_DAYS дней; старше — момент создания
- * («Создана 29 декабря, 14:05»). Некорректная или отсутствующая дата создания — null: подпись не показывается.
+ * Подпись возраста задачи — сколько прошло с её создания: «только что», «5 минут назад»,
+ * «2 часа назад», «3 дня назад» — до TODO_AGE_DAYS дней; старше — момент создания
+ * («29 декабря, 14:05»). Выполненной задачи подпись не показывается, как и при некорректной
+ * или отсутствующей дате создания — null.
  */
 export function createdAgoText(item: TodoItem, now: Date): string | null {
+  if (item.check) {
+    return null;
+  }
   const at = createdAt(item);
-  return at === null ? null : `Создана ${formatAgo(now, at, TODO_AGE_DAYS)}`;
+  return at === null ? null : formatAgo(now, at, TODO_AGE_DAYS);
 }
 
 /**
  * Сколько миллисекунд осталось до смены подписи возраста задачи (createdAgoText);
- * null — у задачи нет корректной даты создания, ждать нечего.
+ * null — подпись не показывается (задача выполнена, нет корректной даты создания), ждать нечего.
  */
 export function msUntilCreatedAgoChanges(item: TodoItem, now: Date): number | null {
+  if (item.check) {
+    return null;
+  }
   const at = createdAt(item);
   return at === null ? null : msUntilAgoChanges(now, at, TODO_AGE_DAYS);
+}
+
+/** Уровень подсветки: «warn» — жёлтый, «alert» — красный, «normal» — обычный цвет. */
+export type AttentionLevel = 'normal' | 'warn' | 'alert';
+
+/** Счётчик невыполненных задач на вкладке становится жёлтым, когда их больше этого числа. */
+export const TODO_BADGE_WARN_COUNT = 5;
+
+/** Счётчик невыполненных задач на вкладке становится красным, когда их больше этого числа. */
+export const TODO_BADGE_ALERT_COUNT = 10;
+
+/** Подпись возраста задачи становится жёлтой, когда с её создания прошло больше этого числа суток. */
+export const TODO_AGE_WARN_DAYS = 1;
+
+/** Подпись возраста задачи становится красной, когда с её создания прошло больше этого числа суток. */
+export const TODO_AGE_ALERT_DAYS = 2;
+
+/** Число невыполненных задач — то, что показывает счётчик на вкладке. */
+export function openTodoCount(items: readonly TodoItem[]): number {
+  let count = 0;
+  for (const item of items) {
+    if (!item.check) {
+      count += 1;
+    }
+  }
+  return count;
+}
+
+/**
+ * Уровень подсветки по порогам: «warn», когда значение больше `warnAbove`,
+ * «alert» — когда больше `alertAbove`, иначе «normal».
+ */
+export function attentionLevel(value: number, warnAbove: number, alertAbove: number): AttentionLevel {
+  if (value > alertAbove) {
+    return 'alert';
+  }
+  if (value > warnAbove) {
+    return 'warn';
+  }
+  return 'normal';
+}
+
+/** Уровень подсветки счётчика на вкладке по числу невыполненных задач: жёлтый — больше 5, красный — больше 10. */
+export function openCountLevel(count: number): AttentionLevel {
+  return attentionLevel(count, TODO_BADGE_WARN_COUNT, TODO_BADGE_ALERT_COUNT);
+}
+
+/**
+ * Уровень подсветки подписи возраста задачи: жёлтая — задача старше TODO_AGE_WARN_DAYS суток,
+ * красная — старше TODO_AGE_ALERT_DAYS суток. Выполненной задаче и задаче без корректной даты
+ * создания подпись не показывается — «normal».
+ */
+export function createdAgeLevel(item: TodoItem, now: Date): AttentionLevel {
+  if (item.check) {
+    return 'normal';
+  }
+  const at = createdAt(item);
+  if (at === null) {
+    return 'normal';
+  }
+  return attentionLevel(
+    now.getTime() - at.getTime(),
+    TODO_AGE_WARN_DAYS * MS_PER_DAY,
+    TODO_AGE_ALERT_DAYS * MS_PER_DAY,
+  );
 }
 
 /** Результат переключения отметки выполнения. */

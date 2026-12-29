@@ -2,9 +2,13 @@ import { describe, expect, it } from 'vitest';
 import type { TodoItem } from './todo';
 import {
   addTodo,
+  attentionLevel,
   createdAgoText,
+  createdAgeLevel,
   moveTodo,
   msUntilCreatedAgoChanges,
+  openCountLevel,
+  openTodoCount,
   parseTodos,
   pruneTodos,
   removeTodo,
@@ -13,7 +17,11 @@ import {
   serializeTodos,
   sortTodos,
   toggleTodo,
+  TODO_AGE_ALERT_DAYS,
   TODO_AGE_DAYS,
+  TODO_AGE_WARN_DAYS,
+  TODO_BADGE_ALERT_COUNT,
+  TODO_BADGE_WARN_COUNT,
   TODO_KEEP_DAYS,
 } from './todo';
 
@@ -428,29 +436,29 @@ describe('возраст задачи', () => {
     expect(TODO_AGE_DAYS).toBe(30);
   });
 
-  it('createdAgoText: dateStart = now → "Создана только что"', () => {
+  it('createdAgoText: dateStart = now → "только что"', () => {
     const item = makeItem({ dateStart: NOW.toISOString() });
-    expect(createdAgoText(item, NOW)).toBe('Создана только что');
+    expect(createdAgoText(item, NOW)).toBe('только что');
   });
 
-  it('createdAgoText: now − 5 мин → "Создана 5 минут назад"', () => {
+  it('createdAgoText: now − 5 мин → "5 минут назад"', () => {
     const item = makeItem({ dateStart: new Date(NOW.getTime() - 5 * 60_000).toISOString() });
-    expect(createdAgoText(item, NOW)).toBe('Создана 5 минут назад');
+    expect(createdAgoText(item, NOW)).toBe('5 минут назад');
   });
 
-  it('createdAgoText: now − 3 ч → "Создана 3 часа назад"', () => {
+  it('createdAgoText: now − 3 ч → "3 часа назад"', () => {
     const item = makeItem({ dateStart: new Date(NOW.getTime() - 3 * 3_600_000).toISOString() });
-    expect(createdAgoText(item, NOW)).toBe('Создана 3 часа назад');
+    expect(createdAgoText(item, NOW)).toBe('3 часа назад');
   });
 
-  it('createdAgoText: now − 2 суток → "Создана 2 дня назад"', () => {
+  it('createdAgoText: now − 2 суток → "2 дня назад"', () => {
     const item = makeItem({ dateStart: new Date(NOW.getTime() - 2 * DAY_MS).toISOString() });
-    expect(createdAgoText(item, NOW)).toBe('Создана 2 дня назад');
+    expect(createdAgoText(item, NOW)).toBe('2 дня назад');
   });
 
-  it('createdAgoText: now − 12 суток → "Создана 12 дней назад"', () => {
+  it('createdAgoText: now − 12 суток → "12 дней назад"', () => {
     const item = makeItem({ dateStart: new Date(NOW.getTime() - 12 * DAY_MS).toISOString() });
-    expect(createdAgoText(item, NOW)).toBe('Создана 12 дней назад');
+    expect(createdAgoText(item, NOW)).toBe('12 дней назад');
   });
 
   it('createdAgoText: now − 31 сутки → formatMoment', () => {
@@ -458,7 +466,7 @@ describe('возраст задачи', () => {
     // 31 сутки назад: Nov 14 12:00
     const at31 = new Date(2026, 10, 15, 12, 0, 0);
     const item = makeItem({ dateStart: at31.toISOString() });
-    expect(createdAgoText(item, now)).toBe('Создана 15 ноября, 12:00');
+    expect(createdAgoText(item, now)).toBe('15 ноября, 12:00');
   });
 
   it('createdAgoText: пустая dateStart → null', () => {
@@ -471,6 +479,20 @@ describe('возраст задачи', () => {
     expect(createdAgoText(item, NOW)).toBeNull();
   });
 
+  it('createdAgoText: выполненная задача → null, даже с корректной давней датой создания', () => {
+    const done = makeItem({ check: true, dateStart: daysAgo(3).toISOString(), dateEnd: NOW.toISOString() });
+    expect(createdAgoText(done, NOW)).toBeNull();
+  });
+
+  it('createdAgoText: после снятия отметки подпись возвращается', () => {
+    const done = makeItem({ check: true, dateStart: new Date(NOW.getTime() - 5 * 60_000).toISOString(), dateEnd: NOW.toISOString() });
+    expect(createdAgoText(done, NOW)).toBeNull();
+    const result = toggleTodo([done], done, NOW);
+    expect(result).not.toBeNull();
+    expect(result?.item.check).toBe(false);
+    expect(createdAgoText(result?.item ?? done, NOW)).toBe('5 минут назад');
+  });
+
   it('msUntilCreatedAgoChanges: задача создана 30 с назад → 30_000', () => {
     const item = makeItem({ dateStart: new Date(NOW.getTime() - 30_000).toISOString() });
     expect(msUntilCreatedAgoChanges(item, NOW)).toBe(30_000);
@@ -479,6 +501,11 @@ describe('возраст задачи', () => {
   it('msUntilCreatedAgoChanges: некорректная dateStart → null', () => {
     const item = makeItem({ dateStart: '' });
     expect(msUntilCreatedAgoChanges(item, NOW)).toBeNull();
+  });
+
+  it('msUntilCreatedAgoChanges: выполненная задача → null (смены подписи ждать нечего)', () => {
+    const done = makeItem({ check: true, dateStart: new Date(NOW.getTime() - 30_000).toISOString(), dateEnd: NOW.toISOString() });
+    expect(msUntilCreatedAgoChanges(done, NOW)).toBeNull();
   });
 
   it('toggleTodo сохраняет dateStart в новом объекте', () => {
@@ -508,5 +535,90 @@ describe('возраст задачи', () => {
     // Невыполненные сохраняют порядок массива: [b, a]
     expect(result[0]?.dateStart).toBe('2026-12-09T09:00:00.000Z');
     expect(result[1]?.dateStart).toBe('2026-12-10T09:00:00.000Z');
+  });
+});
+
+describe('счётчик невыполненных задач на вкладке', () => {
+  it('пороги: жёлтый — больше 5, красный — больше 10', () => {
+    expect(TODO_BADGE_WARN_COUNT).toBe(5);
+    expect(TODO_BADGE_ALERT_COUNT).toBe(10);
+  });
+
+  it('openTodoCount: считает только невыполненные', () => {
+    const items = [
+      makeItem({ title: 'А' }),
+      makeItem({ title: 'Б', check: true, dateEnd: NOW.toISOString() }),
+      makeItem({ title: 'В' }),
+      makeItem({ title: 'Г', check: true, dateEnd: NOW.toISOString() }),
+      makeItem({ title: 'Д' }),
+    ];
+    expect(openTodoCount(items)).toBe(3);
+  });
+
+  it('openTodoCount: пустой список → 0; все выполненные → 0', () => {
+    expect(openTodoCount([])).toBe(0);
+    expect(openTodoCount([makeItem({ check: true, dateEnd: NOW.toISOString() })])).toBe(0);
+  });
+
+  it('attentionLevel: пороги строгие — равно порогу ещё не «warn» / «alert»', () => {
+    expect(attentionLevel(0, 5, 10)).toBe('normal');
+    expect(attentionLevel(5, 5, 10)).toBe('normal');
+    expect(attentionLevel(6, 5, 10)).toBe('warn');
+    expect(attentionLevel(10, 5, 10)).toBe('warn');
+    expect(attentionLevel(11, 5, 10)).toBe('alert');
+  });
+
+  it('openCountLevel: 1–5 → normal, 6–10 → warn, 11 и больше → alert', () => {
+    expect(openCountLevel(0)).toBe('normal');
+    expect(openCountLevel(1)).toBe('normal');
+    expect(openCountLevel(5)).toBe('normal');
+    expect(openCountLevel(6)).toBe('warn');
+    expect(openCountLevel(10)).toBe('warn');
+    expect(openCountLevel(11)).toBe('alert');
+    expect(openCountLevel(137)).toBe('alert');
+  });
+});
+
+describe('подсветка возраста задачи', () => {
+  it('пороги: жёлтый — старше 1 суток, красный — старше 2 суток', () => {
+    expect(TODO_AGE_WARN_DAYS).toBe(1);
+    expect(TODO_AGE_ALERT_DAYS).toBe(2);
+  });
+
+  it('createdAgeLevel: задача моложе суток → normal', () => {
+    expect(createdAgeLevel(makeItem({ dateStart: NOW.toISOString() }), NOW)).toBe('normal');
+    expect(createdAgeLevel(makeItem({ dateStart: daysAgo(1 / 24).toISOString() }), NOW)).toBe('normal');
+  });
+
+  it('createdAgeLevel: ровно сутки → ещё normal, сутки и миллисекунда → warn', () => {
+    expect(createdAgeLevel(makeItem({ dateStart: daysAgo(1).toISOString() }), NOW)).toBe('normal');
+    const justOver = new Date(NOW.getTime() - DAY_MS - 1);
+    expect(createdAgeLevel(makeItem({ dateStart: justOver.toISOString() }), NOW)).toBe('warn');
+  });
+
+  it('createdAgeLevel: ровно двое суток → ещё warn, двое суток и миллисекунда → alert', () => {
+    expect(createdAgeLevel(makeItem({ dateStart: daysAgo(2).toISOString() }), NOW)).toBe('warn');
+    const justOver = new Date(NOW.getTime() - 2 * DAY_MS - 1);
+    expect(createdAgeLevel(makeItem({ dateStart: justOver.toISOString() }), NOW)).toBe('alert');
+    expect(createdAgeLevel(makeItem({ dateStart: daysAgo(12).toISOString() }), NOW)).toBe('alert');
+  });
+
+  it('createdAgeLevel: пустая, некорректная или будущая дата → normal', () => {
+    expect(createdAgeLevel(makeItem({ dateStart: '' }), NOW)).toBe('normal');
+    expect(createdAgeLevel(makeItem({ dateStart: 'не дата' }), NOW)).toBe('normal');
+    const future = new Date(NOW.getTime() + 5 * DAY_MS);
+    expect(createdAgeLevel(makeItem({ dateStart: future.toISOString() }), NOW)).toBe('normal');
+  });
+
+  it('createdAgeLevel: выполненная задача → normal, даже старше двух суток (подписи нет — подсветки нет)', () => {
+    const done = makeItem({ check: true, dateStart: daysAgo(3).toISOString(), dateEnd: NOW.toISOString() });
+    expect(createdAgeLevel(done, NOW)).toBe('normal');
+  });
+
+  it('подсветка меняется в тот же момент, что и текст подписи: сутки и двое суток — границы createdAgoText', () => {
+    const justOverDay = new Date(NOW.getTime() - DAY_MS - 1);
+    const item = makeItem({ dateStart: justOverDay.toISOString() });
+    expect(createdAgoText(item, NOW)).toBe('1 день назад');
+    expect(createdAgeLevel(item, NOW)).toBe('warn');
   });
 });

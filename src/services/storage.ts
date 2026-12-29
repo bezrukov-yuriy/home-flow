@@ -123,6 +123,22 @@ export function createHistoryStorage(
   return createTextStorage(key, getStorage);
 }
 
+/** Хранилище следа сверки с облаком: JSON-текст под одним ключом (domain/cloudSync.ts, SyncAnchor). */
+export interface SyncAnchorStorage {
+  /** Сохранённый текст или null, если ничего не сохранено или хранилище недоступно. */
+  load(): string | null;
+  /** Возвращает false, если сохранить не удалось. */
+  save(text: string): boolean;
+}
+
+/** Создаёт хранилище следа сверки с заданным ключом. */
+export function createSyncAnchorStorage(
+  key: string,
+  getStorage: () => Storage = () => window.localStorage,
+): SyncAnchorStorage {
+  return createTextStorage(key, getStorage);
+}
+
 /** Хранилище текстовых значений по нескольким ключам — для экспорта и импорта конфигурации. */
 export interface KeyValueStorage {
   /**

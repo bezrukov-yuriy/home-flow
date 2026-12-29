@@ -14,8 +14,8 @@
  */
 import { syncStatusLabel } from '../domain/cloudSync';
 import type { SyncConflictInfo } from '../domain/cloudSync';
-import { NO_VISIBLE_DIFFERENCE, sectionDifferenceLines } from '../domain/dataOverview';
-import type { DiffSide, SectionDifference } from '../domain/dataOverview';
+import { NO_VISIBLE_DIFFERENCE, sectionDifferenceLines, taskDiffRows } from '../domain/dataOverview';
+import type { DiffSide, SectionDifference, TaskDiffRow } from '../domain/dataOverview';
 import { accountInitial } from '../domain/format';
 import type { AuthUser, SyncStatus } from '../domain/types';
 import type { CloudSyncView, SyncChoice } from './cloudSyncView';
@@ -367,10 +367,51 @@ export function createAuthView(elements: AuthViewElements): AuthView {
   }
 
   /**
+   * Строит строку задачи в карточке одной стороны — как в сводке конфликтов git: пометка
+   * сравнения («+» — задача есть только в этой версии, «−» — только в другой, «~» — отличается
+   * отметка «выполнено»), кружок-отметка как у строки задачи на вкладке «Задачи» (у выполненной
+   * заливается и носит галочку), название и пояснение.
+   */
+  function buildTaskRow(row: TaskDiffRow): HTMLLIElement {
+    const li = document.createElement('li');
+    li.className = 'auth-task';
+    li.dataset['kind'] = row.kind;
+    li.dataset['done'] = String(row.done);
+
+    const marker = document.createElement('span');
+    marker.className = 'auth-task-marker';
+    marker.setAttribute('aria-hidden', 'true');
+    marker.textContent = row.kind === 'added' ? '+' : row.kind === 'removed' ? '−' : '~';
+    li.append(marker);
+
+    const check = document.createElement('span');
+    check.className = 'auth-task-check';
+    check.setAttribute('aria-hidden', 'true');
+    if (row.done) {
+      check.append(createIcon(doc, 'check'));
+    }
+    li.append(check);
+
+    const body = document.createElement('span');
+    body.className = 'auth-task-body';
+    const title = document.createElement('span');
+    title.className = 'auth-task-title';
+    title.textContent = row.title;
+    const note = document.createElement('span');
+    note.className = 'auth-task-note';
+    note.textContent = row.note;
+    body.append(title, note);
+    li.append(body);
+
+    return li;
+  }
+
+  /**
    * Строит строку отличающегося раздела в списке конфликтов: название, число записей
-   * этой стороны, пометка «отличается» и список отличий по строке на запись
-   * (sectionDifferenceLines) — все, без сокращения; когда видимых отличий нет, — общее
-   * пояснение. Равные разделы в окно не попадают: описание конфликта их не содержит.
+   * этой стороны, пометка «отличается» и список отличий. Раздел задач показывает строки-задачи
+   * (taskDiffRows: пометка «+» / «−» / «~», кружок-отметка, название и пояснение); прочие разделы —
+   * по строке на запись (sectionDifferenceLines) — все, без сокращения; когда видимых отличий нет, —
+   * общее пояснение. Равные разделы в окно не попадают: описание конфликта их не содержит.
    */
   function buildSectionRow(diff: SectionDifference, side: DiffSide): HTMLLIElement {
     const li = document.createElement('li');
@@ -391,14 +432,22 @@ export function createAuthView(elements: AuthViewElements): AuthView {
     note.textContent = 'отличается';
     li.append(note);
 
-    const lines = sectionDifferenceLines(diff, side);
     const list = document.createElement('ul');
-    list.className = 'auth-side-diffs';
-    for (const text of lines.length > 0 ? lines : [NO_VISIBLE_DIFFERENCE]) {
-      const line = document.createElement('li');
-      line.className = 'auth-side-diff';
-      line.textContent = text;
-      list.append(line);
+    const taskRows = diff.tasks === undefined ? [] : taskDiffRows(diff.tasks, side);
+    if (taskRows.length > 0) {
+      list.className = 'auth-tasks';
+      for (const row of taskRows) {
+        list.append(buildTaskRow(row));
+      }
+    } else {
+      const lines = sectionDifferenceLines(diff, side);
+      list.className = 'auth-side-diffs';
+      for (const text of lines.length > 0 ? lines : [NO_VISIBLE_DIFFERENCE]) {
+        const line = document.createElement('li');
+        line.className = 'auth-side-diff';
+        line.textContent = text;
+        list.append(line);
+      }
     }
     li.append(list);
 

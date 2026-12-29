@@ -11,6 +11,7 @@ function notNull<T>(value: T | null): NonNullable<T> {
 }
 import { describeSyncConflict } from '../domain/cloudSync';
 import { NO_VISIBLE_DIFFERENCE } from '../domain/dataOverview';
+import type { ConfigSection } from '../domain/dataOverview';
 import type { SyncConflictInfo } from '../domain/cloudSync';
 
 const ALICE = { id: 'user-alice', email: 'alice@example.test' };
@@ -1318,5 +1319,188 @@ describe('createAuthView', () => {
 
     expect(accountStatus.hidden).toBe(true);
     expect(element('account-status-toggle', HTMLButtonElement).getAttribute('aria-label')).toBe('');
+  });
+
+  describe('conflict — задачи в строках раздела', () => {
+    function makeTaskConflictInfo(): SyncConflictInfo {
+      const now = new Date(2026, 11, 22, 12, 0, 0);
+      const local = new Map<string, string>([
+        ['day-schedule', '[{"icon":"🌅","title":"встать","time":"09:00"}]'],
+        ['todo-list', '[{"check":false,"title":"Купить молоко"},{"check":true,"title":"Позвонить врачу"}]'],
+        ['daily-list', '[]'],
+        ['shopping-list', ''],
+      ]);
+      const cloud = new Map<string, string>([
+        ['day-schedule', '[{"icon":"🚿","title":"душ","time":"08:00"}]'],
+        ['todo-list', '[{"check":false,"title":"Позвонить врачу"},{"check":true,"title":"Полить цветы"}]'],
+        ['daily-list', '[]'],
+        ['shopping-list', ''],
+      ]);
+      const sections: ConfigSection[] = [
+        { key: 'day-schedule', label: 'Расписание' },
+        { key: 'todo-list', label: 'Задачи', tasks: true },
+        { key: 'daily-list', label: 'Ежедневные задачи' },
+        { key: 'shopping-list', label: 'Покупки' },
+      ];
+      return describeSyncConflict([], sections, local, cloud, null, null, now);
+    }
+
+    it('a tasks section shows task rows with comparison markers on both cards', async () => {
+      const info = makeTaskConflictInfo();
+      view.askConflict(info);
+
+      // === local card ===
+      const localSections = field('auth-side-local-sections');
+      const localSectionRows = Array.from(localSections.querySelectorAll('.auth-side-section'));
+      const tasksRowLocal = notNull(localSectionRows.find((row) => row.querySelector('.auth-side-section-name')?.textContent === 'Задачи') as HTMLElement | null);
+
+      expect(tasksRowLocal.classList.contains('auth-side-section-changed')).toBe(true);
+      expect(tasksRowLocal.querySelector('.auth-side-section-count')?.textContent).toBe('2');
+      expect(tasksRowLocal.querySelector('.auth-side-section-note')?.textContent).toBe('отличается');
+
+      // ul.auth-tasks exists, ul.auth-side-diffs does not
+      const tasksListLocal = tasksRowLocal.querySelector('ul.auth-tasks');
+      expect(tasksListLocal).not.toBeNull();
+      expect(tasksRowLocal.querySelector('.auth-side-diffs')).toBeNull();
+
+      const taskRowsLocal = Array.from(tasksListLocal!.querySelectorAll('li.auth-task'));
+      expect(taskRowsLocal.length).toBe(3);
+
+      // [0] added: Купить молоко (local done:false)
+      const r0l = taskRowsLocal[0] as HTMLElement;
+      expect(r0l.dataset['kind']).toBe('added');
+      expect(r0l.dataset['done']).toBe('false');
+      expect(r0l.querySelector('.auth-task-marker')?.textContent).toBe('+');
+      expect(r0l.querySelector('.auth-task-title')?.textContent).toBe('Купить молоко');
+      expect(r0l.querySelector('.auth-task-note')?.textContent).toBe('есть только в браузере');
+      expect(r0l.querySelector('.auth-task-check svg')).toBeNull();
+
+      // [1] changed: Позвонить врачу (local done:true, cloud done:false)
+      const r1l = taskRowsLocal[1] as HTMLElement;
+      expect(r1l.dataset['kind']).toBe('changed');
+      expect(r1l.dataset['done']).toBe('true');
+      expect(r1l.querySelector('.auth-task-marker')?.textContent).toBe('~');
+      expect(r1l.querySelector('.auth-task-title')?.textContent).toBe('Позвонить врачу');
+      expect(r1l.querySelector('.auth-task-note')?.textContent).toBe('в браузере выполнена, в облаке не выполнена');
+      expect(r1l.querySelector('.auth-task-check svg.icon')).not.toBeNull();
+
+      // [2] removed: Полить цветы (cloud done:true)
+      const r2l = taskRowsLocal[2] as HTMLElement;
+      expect(r2l.dataset['kind']).toBe('removed');
+      expect(r2l.dataset['done']).toBe('true');
+      expect(r2l.querySelector('.auth-task-marker')?.textContent).toBe('\u2212');
+      expect(r2l.querySelector('.auth-task-title')?.textContent).toBe('Полить цветы');
+      expect(r2l.querySelector('.auth-task-note')?.textContent).toBe('есть только в облаке');
+      expect(r2l.querySelector('.auth-task-check svg.icon')).not.toBeNull();
+
+      // aria-hidden on marker and check
+      for (const row of taskRowsLocal) {
+        expect((row as HTMLElement).querySelector('.auth-task-marker')?.getAttribute('aria-hidden')).toBe('true');
+        expect((row as HTMLElement).querySelector('.auth-task-check')?.getAttribute('aria-hidden')).toBe('true');
+      }
+
+      // === cloud card ===
+      const cloudSections = field('auth-side-cloud-sections');
+      const cloudSectionRows = Array.from(cloudSections.querySelectorAll('.auth-side-section'));
+      const tasksRowCloud = notNull(cloudSectionRows.find((row) => row.querySelector('.auth-side-section-name')?.textContent === 'Задачи') as HTMLElement | null);
+
+      const tasksListCloud = tasksRowCloud.querySelector('ul.auth-tasks');
+      expect(tasksListCloud).not.toBeNull();
+      expect(tasksRowCloud.querySelector('.auth-side-diffs')).toBeNull();
+
+      const taskRowsCloud = Array.from(tasksListCloud!.querySelectorAll('li.auth-task'));
+      expect(taskRowsCloud.length).toBe(3);
+
+      // [0] removed: Купить молоко (local done:false)
+      const r0c = taskRowsCloud[0] as HTMLElement;
+      expect(r0c.dataset['kind']).toBe('removed');
+      expect(r0c.dataset['done']).toBe('false');
+      expect(r0c.querySelector('.auth-task-marker')?.textContent).toBe('\u2212');
+      expect(r0c.querySelector('.auth-task-title')?.textContent).toBe('Купить молоко');
+      expect(r0c.querySelector('.auth-task-note')?.textContent).toBe('есть только в браузере');
+      expect(r0c.querySelector('.auth-task-check svg')).toBeNull();
+
+      // [1] changed: Позвонить врачу (cloud done:false)
+      const r1c = taskRowsCloud[1] as HTMLElement;
+      expect(r1c.dataset['kind']).toBe('changed');
+      expect(r1c.dataset['done']).toBe('false');
+      expect(r1c.querySelector('.auth-task-marker')?.textContent).toBe('~');
+      expect(r1c.querySelector('.auth-task-title')?.textContent).toBe('Позвонить врачу');
+      expect(r1c.querySelector('.auth-task-note')?.textContent).toBe('в облаке не выполнена, в браузере выполнена');
+      expect(r1c.querySelector('.auth-task-check svg')).toBeNull();
+
+      // [2] added: Полить цветы (cloud done:true)
+      const r2c = taskRowsCloud[2] as HTMLElement;
+      expect(r2c.dataset['kind']).toBe('added');
+      expect(r2c.dataset['done']).toBe('true');
+      expect(r2c.querySelector('.auth-task-marker')?.textContent).toBe('+');
+      expect(r2c.querySelector('.auth-task-title')?.textContent).toBe('Полить цветы');
+      expect(r2c.querySelector('.auth-task-note')?.textContent).toBe('есть только в облаке');
+      expect(r2c.querySelector('.auth-task-check svg.icon')).not.toBeNull();
+
+      for (const row of taskRowsCloud) {
+        expect((row as HTMLElement).querySelector('.auth-task-marker')?.getAttribute('aria-hidden')).toBe('true');
+        expect((row as HTMLElement).querySelector('.auth-task-check')?.getAttribute('aria-hidden')).toBe('true');
+      }
+    });
+
+    it('a section without tasks rows shows text diffs as before', async () => {
+      const now = new Date(2026, 11, 22, 12, 0, 0);
+      const local = new Map<string, string>([
+        ['day-schedule', '[{"icon":"🌅","title":"встать","time":"09:00"}]'],
+        ['todo-list', '[{"check":false,"title":"Купить молоко"},{"check":true,"title":"Позвонить врачу"}]'],
+        ['daily-list', '[]'],
+        ['shopping-list', ''],
+      ]);
+      const cloud = new Map<string, string>([
+        ['day-schedule', '[{"icon":"🚿","title":"душ","time":"08:00"}]'],
+        ['todo-list', '[{"check":false,"title":"Позвонить врачу"},{"check":true,"title":"Полить цветы"}]'],
+        ['daily-list', '[]'],
+        ['shopping-list', ''],
+      ]);
+      // Расписание — tasks не указан, значит текстовые отличия
+      const sections: ConfigSection[] = [
+        { key: 'day-schedule', label: 'Расписание' },
+        { key: 'todo-list', label: 'Задачи', tasks: true },
+      ];
+      const info = describeSyncConflict([], sections, local, cloud, null, null, now);
+      view.askConflict(info);
+
+      // Расписание — без tasks, показывает ul.auth-side-diffs: в каждой карточке только свои записи
+      const schedRows = field('auth-side-local-sections').querySelectorAll('.auth-side-section');
+      const schedRow = notNull(schedRows[0] as HTMLElement | null);
+      const diffsList = notNull(schedRow.querySelector('.auth-side-diffs'));
+      expect(schedRow.querySelector('.auth-tasks')).toBeNull();
+      expect(Array.from(diffsList.querySelectorAll('.auth-side-diff')).map((el) => el.textContent)).toEqual([
+        '«09:00 встать» — только здесь',
+      ]);
+      const cloudSchedRow = notNull(field('auth-side-cloud-sections').querySelectorAll('.auth-side-section')[0] as HTMLElement | null);
+      const cloudDiffs = notNull(cloudSchedRow.querySelector('.auth-side-diffs'));
+      expect(Array.from(cloudDiffs.querySelectorAll('.auth-side-diff')).map((el) => el.textContent)).toEqual([
+        '«08:00 душ» — только здесь',
+      ]);
+
+      // Задачи — с tasks, показывает ul.auth-tasks
+      const taskRows = field('auth-side-local-sections').querySelectorAll('.auth-side-section');
+      const taskRow = notNull(taskRows[1] as HTMLElement | null);
+      const tasksList = taskRow.querySelector('.auth-tasks');
+      expect(tasksList).not.toBeNull();
+      expect(taskRow.querySelector('.auth-side-diffs')).toBeNull();
+    });
+
+    it('section row keeps its classes, name, count and note', async () => {
+      const info = makeTaskConflictInfo();
+      view.askConflict(info);
+
+      const localSections = field('auth-side-local-sections');
+      const sectionRows = Array.from(localSections.querySelectorAll('.auth-side-section'));
+      const tasksRow = notNull(sectionRows.find((row) => row.querySelector('.auth-side-section-name')?.textContent === 'Задачи') as HTMLElement | null);
+
+      expect(tasksRow.classList.contains('auth-side-section')).toBe(true);
+      expect(tasksRow.classList.contains('auth-side-section-changed')).toBe(true);
+      expect(tasksRow.querySelector('.auth-side-section-name')?.textContent).toBe('Задачи');
+      expect(tasksRow.querySelector('.auth-side-section-count')?.textContent).toBe('2');
+      expect(tasksRow.querySelector('.auth-side-section-note')?.textContent).toBe('отличается');
+    });
   });
 });

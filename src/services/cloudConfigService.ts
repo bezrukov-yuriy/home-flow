@@ -26,12 +26,18 @@ export interface CloudConfigSuccess extends ServiceSuccess {
 /** Результат чтения облачной конфигурации. */
 export type CloudConfigResult = CloudConfigSuccess | ServiceFailure;
 
+/** Успешно сохранённая облачная конфигурация. */
+export interface CloudSaveSuccess extends ServiceSuccess {
+  /** Версия облачной конфигурации — момент сохранения на сервере (ISO-строка); null — сервер не назвал его. */
+  readonly updatedAt: string | null;
+}
+
 /** Сервис облачной конфигурации: одна запись у каждого пользователя. */
 export interface CloudConfigService {
   /** Читает конфигурацию пользователя. */
   fetchUserConfig(userId: string): Promise<CloudConfigResult>;
   /** Сохраняет конфигурацию пользователя, заменяя прежнюю. */
-  saveUserConfig(userId: string, config: AppConfig): Promise<ServiceSuccess | ServiceFailure>;
+  saveUserConfig(userId: string, config: AppConfig): Promise<CloudSaveSuccess | ServiceFailure>;
 }
 
 export interface HttpCloudConfigServiceOptions {
@@ -91,7 +97,12 @@ export function createHttpCloudConfigService(options: HttpCloudConfigServiceOpti
         token: options.token(),
         timeoutMs,
       });
-      return result.ok ? { ok: true } : { ok: false, error: failureOf(result) };
+      if (!result.ok) {
+        return { ok: false, error: failureOf(result) };
+      }
+      const body = isRecord(result.body) ? result.body : {};
+      const updatedAt = body['updatedAt'];
+      return { ok: true, updatedAt: typeof updatedAt === 'string' ? updatedAt : null };
     },
   };
 }

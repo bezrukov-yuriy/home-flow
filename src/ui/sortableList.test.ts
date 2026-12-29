@@ -100,6 +100,46 @@ describe('createSortableList', () => {
     expect(onDrop).toHaveBeenCalledWith(a, null);
   });
 
+  it('onDrop is called while the visual shifts are still in place, and they are cleared afterwards', () => {
+    const a = makeItem('A');
+    const b = makeItem('B');
+    const c = makeItem('C');
+    const list = makeList([a, b, c]);
+    for (let i = 0; i < 3; i++) {
+      const row = list.children[i];
+      if (row instanceof HTMLElement) {
+        vi.spyOn(row, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, i * 40, 100, 40));
+      }
+    }
+    // Сдвиги строк в момент onDrop: перерисовка списка (ui/todoView.ts) должна видеть строки
+    // там, куда их поставил пользователь, — иначе поставленная строка едет туда второй раз.
+    const shiftsAtDrop: string[] = [];
+    const onDrop = vi.fn<(item: TodoItem, before: TodoItem | null) => void>(() => {
+      shiftsAtDrop.push(...[...list.children].map((row) => (row instanceof HTMLElement ? row.style.transform : '')));
+    });
+    createSortableList<TodoItem>(list, {
+      rowSelector: '.todo',
+      handleSelector: '.todo-drag',
+      itemFor: (row) => {
+        const index = [...list.children].indexOf(row);
+        return [a, b, c][index] ?? null;
+      },
+      onDrop,
+    });
+
+    pointerDown(list, 0, 20);
+    pointerMove(list, 150);
+    pointerUp(list);
+
+    // Тащимая строка — на 130 px ниже, остальные сдвинуты на её высоту вверх; список ещё в режиме перетаскивания.
+    expect(shiftsAtDrop).toEqual(['translateY(130px)', 'translateY(-40px)', 'translateY(-40px)']);
+    expect(onDrop).toHaveBeenCalledWith(a, null);
+    // После onDrop сдвиги очищены.
+    expect([...list.children].map((row) => (row instanceof HTMLElement ? row.style.transform : ''))).toEqual(['', '', '']);
+    expect(list.classList.contains('sortable-active')).toBe(false);
+    expect(list.querySelector('.sortable-dragging')).toBeNull();
+  });
+
   it('moves up through one row: onDrop(item2, item0)', () => {
     const a = makeItem('A');
     const b = makeItem('B');
