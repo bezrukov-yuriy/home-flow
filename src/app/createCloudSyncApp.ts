@@ -11,8 +11,12 @@ import type { CloudSyncView } from '../ui/cloudSyncView';
 import type { ServerNoticeView } from '../ui/serverNoticeView';
 import type { SyncProgressView } from '../ui/syncProgressView';
 
-/** Отложенное сохранение: изменения копятся, пока пользователь вводит текст, и уходят одним запросом. */
-export const CLOUD_SYNC_DELAY_MS = 1_500;
+/**
+ * Debounce отложенного сохранения: каждое изменение заново запускает отсчёт (Ticker.schedule заменяет
+ * прежнее расписание), поэтому изменения копятся, пока пользователь вводит текст, и уходят одним
+ * запросом через 5 секунд после последнего изменения.
+ */
+export const CLOUD_SYNC_DELAY_MS = 5_000;
 
 /** Извещение о недоступном сервере — не чаще раза в SERVER_NOTICE_INTERVAL_MS. */
 export const SERVER_NOTICE_INTERVAL_MS = 60_000;
@@ -168,7 +172,7 @@ export function createCloudSyncApp(deps: CloudSyncAppDependencies): CloudSyncApp
     showCloudFailure(result.error);
   }
 
-  /** Запись в хранилище по ключу конфигурации: отложенное сохранение. */
+  /** Запись в хранилище по ключу конфигурации: отложенное сохранение — debounce, новое изменение переносит его. */
   function onChange(key: string): void {
     if (applying || user === null || !ready || !deps.keys.includes(key)) {
       return;

@@ -90,9 +90,12 @@ class FakeClock implements Clock {
 class RecordingTicker implements Ticker {
   lastCallback: (() => void) | null = null;
   lastDelay: number | null = null;
+  /** Сколько раз сохранение было назначено: каждое изменение назначает его заново (debounce). */
+  scheduleCalls = 0;
   cancelCalls = 0;
 
   schedule(callback: () => void, delayMs: number) {
+    this.scheduleCalls += 1;
     this.lastCallback = callback;
     this.lastDelay = delayMs;
   }
@@ -509,6 +512,10 @@ describe('createCloudSyncApp', () => {
       view.setStatus.mockClear();
     }
 
+    it('the save waits for five seconds after the last change', () => {
+      expect(CLOUD_SYNC_DELAY_MS).toBe(5_000);
+    });
+
     it('a change shows "saving" at once and saves the whole snapshot after the delay', async () => {
       await startInSync();
 
@@ -531,8 +538,12 @@ describe('createCloudSyncApp', () => {
     it('changes within the delay are saved by one request with the latest data', async () => {
       await startInSync();
 
+      const scheduled = ticker.scheduleCalls;
       userWrites('todo-list', OTHER_TODOS);
       userWrites('day-schedule', OTHER_SCHEDULE);
+      // Каждое изменение назначает сохранение заново: отсчёт идёт от последнего изменения.
+      expect(ticker.scheduleCalls).toBe(scheduled + 2);
+      expect(saveUserConfig).not.toHaveBeenCalled();
       ticker.fire();
       await settle();
 
