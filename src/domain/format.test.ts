@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { accountInitial, AGO_MAX_DAYS, formatAgo, formatMoment, formatRemaining, msUntilAgoChanges, msUntilNextDay, msUntilNextMinute, plural } from './format';
+import { accountInitial, AGO_MAX_DAYS, formatAgo, formatMoment, formatRemaining, msUntilAgoChanges, msUntilNextDay, msUntilNextMinute, plural, splitRemaining } from './format';
 
 describe('formatRemaining', () => {
   it('returns "сейчас" for values below one minute', () => {
@@ -18,6 +18,35 @@ describe('formatRemaining', () => {
     expect(formatRemaining(3_660_000)).toBe('через 1ч 1 мин');
     expect(formatRemaining(16_620_000)).toBe('через 4ч 37 мин');
     expect(formatRemaining(86_400_000)).toBe('через 24ч 0 мин');
+  });
+});
+
+describe('splitRemaining', () => {
+  it('splits "через 22 мин" into lead, value and unit', () => {
+    expect(splitRemaining('через 22 мин')).toEqual({ lead: 'через', value: '22', unit: 'мин' });
+  });
+
+  it('keeps hours and minutes together in the value: "через 1ч 5 мин"', () => {
+    expect(splitRemaining('через 1ч 5 мин')).toEqual({ lead: 'через', value: '1ч 5', unit: 'мин' });
+    expect(splitRemaining('через 24ч 0 мин')).toEqual({ lead: 'через', value: '24ч 0', unit: 'мин' });
+  });
+
+  it('does not split a single word: "сейчас", an empty string', () => {
+    expect(splitRemaining('сейчас')).toBeNull();
+    expect(splitRemaining('')).toBeNull();
+    expect(splitRemaining('22 мин')).toBeNull();
+  });
+
+  it('parts joined with a space give back the text of formatRemaining', () => {
+    for (const ms of [0, 59_999, 60_000, 22 * 60_000, 3_600_000, 3_660_000, 16_620_000, 86_400_000]) {
+      const text = formatRemaining(ms);
+      const parts = splitRemaining(text);
+      if (parts === null) {
+        expect(text).toBe('сейчас');
+        continue;
+      }
+      expect(`${parts.lead} ${parts.value} ${parts.unit}`).toBe(text);
+    }
   });
 });
 

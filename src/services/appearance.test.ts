@@ -117,7 +117,7 @@ describe('createMatchMediaColorSchemeSource', () => {
 
 describe('createBrowserColorSchemeApplier', () => {
   beforeEach(() => {
-    document.head.innerHTML = '<meta name="theme-color" content="#1a1a2e" />';
+    document.head.innerHTML = '<meta name="theme-color" content="#161411" />';
     document.documentElement.removeAttribute('style');
   });
 
@@ -127,12 +127,12 @@ describe('createBrowserColorSchemeApplier', () => {
     applier.apply('light');
 
     expect(document.documentElement.style.getPropertyValue('color-scheme')).toBe('light');
-    expect(document.querySelector('meta[name="theme-color"]')?.getAttribute('content')).toBe('#f5f6fa');
+    expect(document.querySelector('meta[name="theme-color"]')?.getAttribute('content')).toBe('#f5f3ef');
 
     applier.apply('dark');
 
     expect(document.documentElement.style.getPropertyValue('color-scheme')).toBe('dark');
-    expect(document.querySelector('meta[name="theme-color"]')?.getAttribute('content')).toBe('#1a1a2e');
+    expect(document.querySelector('meta[name="theme-color"]')?.getAttribute('content')).toBe('#161411');
   });
 
   it('works without a theme-color meta element', () => {

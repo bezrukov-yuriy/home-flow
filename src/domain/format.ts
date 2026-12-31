@@ -14,6 +14,31 @@ export function formatRemaining(remainingMs: number): string {
   return `через ${h}ч ${m} мин`;
 }
 
+/** Части текста отсчёта для крупной цифры в карточке ближайшего события. */
+export interface RemainingParts {
+  /** Первое слово — «через». */
+  readonly lead: string;
+  /** Число — крупно: «22», а с часами «1ч 5». */
+  readonly value: string;
+  /** Последнее слово — единица: «мин». */
+  readonly unit: string;
+}
+
+/**
+ * Делит текст formatRemaining на части: первое слово, середина и последнее слово —
+ * «через 22 мин» → { lead: 'через', value: '22', unit: 'мин' },
+ * «через 1ч 5 мин» → { lead: 'через', value: '1ч 5', unit: 'мин' }.
+ * Одно слово («сейчас») не делится — null; части, соединённые пробелом, дают исходный текст.
+ */
+export function splitRemaining(text: string): RemainingParts | null {
+  const [lead, ...rest] = text.split(' ');
+  const unit = rest.pop();
+  if (lead === undefined || unit === undefined || rest.length === 0) {
+    return null;
+  }
+  return { lead, value: rest.join(' '), unit };
+}
+
 /** Вычисляет миллисекунды до следующей целой минуты плюс graceMs. */
 export function msUntilNextMinute(now: Date, graceMs = 100): number {
   return 60_000 - (now.getTime() % 60_000) + graceMs;

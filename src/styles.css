@@ -1,38 +1,89 @@
 /*
  * «Режим дня» — оформление.
- * Палитра и базовые величины заданы переменными; классы карточек
- * сохраняют имена из исходной страницы (.event, .event.next и т. д.).
+ *
+ * Один экран — одна мысль: что дальше и как скоро. Ближайшее событие — циферблат
+ * с крупным отсчётом, под ним — ось времени дня; всё остальное тихое и монотонное.
+ * Палитра и величины заданы переменными; классы сохраняют имена из исходной страницы
+ * (.event, .event.next и т. д.) — на них опираются тесты и docs/03-design.md.
+ *
+ * Правила палитры:
+ *   --color-accent  — действие и внимание: циферблат, ссылки, кнопки-действия, кольцо фокуса;
+ *   --color-strong  — выбрано и выполнено: активная вкладка, отметка задачи, флажок продукта;
+ *   --color-next / --color-warning / --color-danger — статус: свежее, предупреждение, опасность.
+ * Тёплый нейтральный фон в обеих темах (вечер — тёплый уголь, день — тёплый белый):
+ * он не спорит с разноцветными эмодзи-пиктограммами расписания.
  */
 
+/* Шрифт ------------------------------------------------------------------------------------------- */
+
+/* Единственный шрифт интерфейса — Рубик (SIL Open Font License 1.1, src/fonts/OFL.txt):
+ * кириллица родная, ровные табличные цифры для времени, крепкие жирные начертания
+ * для циферблата. Файлы лежат в проекте и встраиваются в сборку: внешних запросов нет. */
+@font-face {
+  font-family: 'Rubik';
+  font-style: normal;
+  font-weight: 300 900;
+  font-display: swap;
+  src: url('./fonts/rubik-latin-wght-normal.woff2') format('woff2');
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329,
+    U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+
+@font-face {
+  font-family: 'Rubik';
+  font-style: normal;
+  font-weight: 300 900;
+  font-display: swap;
+  src: url('./fonts/rubik-cyrillic-wght-normal.woff2') format('woff2');
+  unicode-range: U+0301, U+0400-045F, U+0490-0491, U+04B0-04B1, U+2116;
+}
+
+/* Токены ------------------------------------------------------------------------------------------ */
+
 :root {
-  /* Без light-dark() (старый браузер) остаётся тёмная палитра исходной страницы */
+  /* Без light-dark() (старый браузер) остаётся тёмная палитра */
   color-scheme: dark;
-  --color-bg: #1a1a2e;
-  --color-surface: #16213e;
-  --color-surface-2: #3a3a5a;
-  --color-border: #0f3460;
-  --color-text: #e0e0e0;
-  --color-text-muted: #aaaaaa;
-  --color-heading: #ffffff;
+
+  --font-ui: 'Rubik', system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
+  /* Моноширинный — только поле текста списка: в нём колонки «ЧЧ:ММ название» выравниваются по знакам */
+  --font-mono: ui-monospace, 'Cascadia Mono', 'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace;
+
+  /* Фон страницы, поверхность (поля, окна, панель вкладок), поверхность вторичная (дорожка вкладок, вторичные кнопки) */
+  --color-bg: #161411;
+  --color-surface: #1f1c18;
+  --color-surface-2: #2a2622;
+  --color-border: #3b362f;
+  --color-text: #ede8e0;
+  --color-text-muted: #a89f93;
+  --color-heading: #f8f4ec;
   --color-accent: #53d8fb;
-  --color-next: #4caf50;
-  --color-next-bg: #1a2e1a;
-  --color-warning: #ffb74d;
-  --color-warning-bg: #2b2416;
-  --color-info-bg: #202d42;
-  --color-danger: #ff7b72;
-  --color-danger-bg: #3a1f22;
-  --color-success: #62d47a;
   /* Текст на фоне акцента */
-  --color-on-accent: #0f2233;
-  /* Насыщенный фон (кнопка-отметка) и текст на нём */
-  --color-strong: #ffffff;
-  --color-on-strong: #000000;
+  --color-on-accent: #0f2530;
+  /* Насыщенный фон «выбрано» и текст на нём */
+  --color-strong: #f3eee5;
+  --color-on-strong: #161411;
+
+  /* Карточка ближайшего события: панель в оттенке акцента и диск циферблата на ней */
+  --color-hero-bg: #18262e;
+  --color-hero-dial: #1f313b;
+
+  /* Статусы: цвет и фон под него */
+  --color-next: #7ddb90;
+  --color-next-bg: #1c2a20;
+  --color-warning: #f3b94d;
+  --color-warning-bg: #33281a;
+  --color-danger: #ff7b72;
+  --color-danger-bg: #3a211e;
+  --color-success: #7ddb90;
+  /* Сообщение об успехе в цвете акцента */
+  --color-info-bg: #18262e;
+
   /* Счётчик невыполненных задач на вкладке: жёлтый и красный круги и текст на них */
-  --color-badge-warning: #ffb74d;
+  --color-badge-warning: #f3b94d;
   --color-on-badge-warning: #2b1a00;
   --color-badge-danger: #ff7b72;
   --color-on-badge-danger: #2b0a0a;
+
   /* Конфетти (ui/confetti.ts): бумажки салюта в честь выполненной задачи */
   --confetti-red: #ff5d5d;
   --confetti-orange: #ff9f1c;
@@ -40,14 +91,21 @@
   --confetti-green: #7bd88f;
   --confetti-blue: #53d8fb;
   --confetti-pink: #ff70a6;
-  --hover-bg: rgba(255, 255, 255, 0.08);
-  --overlay: rgba(0, 0, 0, 0.6);
-  --shadow-1: 0 8px 24px rgba(0, 0, 0, 0.4);
+
+  --hover-bg: rgba(243, 238, 229, 0.07);
+  --overlay: rgba(8, 6, 4, 0.62);
+  --shadow-1: 0 16px 40px rgba(0, 0, 0, 0.5);
   --focus-ring: var(--color-accent);
 
-  --radius-sm: 6px;
-  --radius: 8px;
-  --radius-lg: 14px;
+  /* Ось времени: линия и точки событий */
+  --timeline: #3b362f;
+  --timeline-dot: #a89f93;
+
+  --radius-xs: 8px;
+  --radius-sm: 10px;
+  --radius: 14px;
+  --radius-lg: 20px;
+  --radius-pill: 999px;
 
   --space-1: 4px;
   --space-2: 8px;
@@ -67,26 +125,28 @@
 @supports (color: light-dark(white, black)) {
   :root {
     color-scheme: light dark;
-    --color-bg: light-dark(#f5f6fa, #1a1a2e);
-    --color-surface: light-dark(#ffffff, #16213e);
-    --color-surface-2: light-dark(#e9ecf3, #3a3a5a);
-    --color-border: light-dark(#d3d8e3, #0f3460);
-    --color-text: light-dark(#1f2430, #e0e0e0);
-    --color-text-muted: light-dark(#5b6270, #aaaaaa);
-    --color-heading: light-dark(#12161f, #ffffff);
-    --color-accent: light-dark(#006a99, #53d8fb);
-    --color-next: light-dark(#1d6f2b, #4caf50);
-    --color-next-bg: light-dark(#e6f4e8, #1a2e1a);
-    --color-warning: light-dark(#8a4b00, #ffb74d);
-    --color-warning-bg: light-dark(#fff3e0, #2b2416);
-    --color-info-bg: light-dark(#e2f1f9, #202d42);
-    --color-danger: light-dark(#b3261e, #ff7b72);
-    --color-danger-bg: light-dark(#fdecea, #3a1f22);
-    --color-success: light-dark(#1d7a34, #62d47a);
-    --color-on-accent: light-dark(#ffffff, #0f2233);
-    --color-strong: light-dark(#1f2430, #ffffff);
-    --color-on-strong: light-dark(#ffffff, #000000);
-    /* Жёлтый круг одинаков в обеих темах (текст на нём тёмный); красный в светлой теме глубже — текст на нём белый */
+    --color-bg: light-dark(#f5f3ef, #161411);
+    --color-surface: light-dark(#ffffff, #1f1c18);
+    --color-surface-2: light-dark(#ebe7e0, #2a2622);
+    --color-border: light-dark(#dcd7ce, #3b362f);
+    --color-text: light-dark(#23201c, #ede8e0);
+    --color-text-muted: light-dark(#6b655b, #a89f93);
+    --color-heading: light-dark(#171512, #f8f4ec);
+    --color-accent: light-dark(#0a6c98, #53d8fb);
+    --color-on-accent: light-dark(#ffffff, #0f2530);
+    --color-strong: light-dark(#1f1c18, #f3eee5);
+    --color-on-strong: light-dark(#ffffff, #161411);
+    --color-hero-bg: light-dark(#e2eff6, #18262e);
+    --color-hero-dial: light-dark(#ffffff, #1f313b);
+    --color-next: light-dark(#1d7a3e, #7ddb90);
+    --color-next-bg: light-dark(#e3f1e6, #1c2a20);
+    --color-warning: light-dark(#8a5200, #f3b94d);
+    --color-warning-bg: light-dark(#fbefd9, #33281a);
+    --color-danger: light-dark(#c62a1f, #ff7b72);
+    --color-danger-bg: light-dark(#fbe7e4, #3a211e);
+    --color-success: light-dark(#1d7a3e, #7ddb90);
+    --color-info-bg: light-dark(#e2eff6, #18262e);
+    /* Красный круг в светлой теме глубже — текст на нём белый; жёлтый одинаков в обеих темах */
     --color-badge-danger: light-dark(#d92d20, #ff7b72);
     --color-on-badge-danger: light-dark(#ffffff, #2b0a0a);
     /* Конфетти: в светлой теме темнее и насыщеннее, чтобы читаться на белом фоне, в тёмной — ярче */
@@ -96,11 +156,15 @@
     --confetti-green: light-dark(#2f9e5f, #7bd88f);
     --confetti-blue: light-dark(#2d9cdb, #53d8fb);
     --confetti-pink: light-dark(#e64980, #ff70a6);
-    --hover-bg: light-dark(rgba(18, 22, 31, 0.07), rgba(255, 255, 255, 0.08));
-    --overlay: light-dark(rgba(18, 22, 31, 0.45), rgba(0, 0, 0, 0.6));
-    --shadow-1: light-dark(0 8px 24px rgba(18, 22, 31, 0.14), 0 8px 24px rgba(0, 0, 0, 0.4));
+    --hover-bg: light-dark(rgba(31, 28, 24, 0.06), rgba(243, 238, 229, 0.07));
+    --overlay: light-dark(rgba(31, 28, 24, 0.45), rgba(8, 6, 4, 0.62));
+    --shadow-1: light-dark(0 16px 40px rgba(31, 28, 24, 0.14), 0 16px 40px rgba(0, 0, 0, 0.5));
+    --timeline: light-dark(#ccc6ba, #3b362f);
+    --timeline-dot: light-dark(#8f887c, #a89f93);
   }
 }
+
+/* База -------------------------------------------------------------------------------------------- */
 
 *,
 *::before,
@@ -114,28 +178,34 @@
 }
 
 body {
-  font-family: system-ui, sans-serif;
+  font-family: var(--font-ui);
+  line-height: 1.45;
   background: var(--color-bg);
   color: var(--color-text);
   /* Отступы от краёв экрана: с viewport-fit=cover страница заходит под вырезы и Home-индикатор,
      поэтому к отступу прибавляются безопасные зоны (там, где их нет, — 0) */
-  padding: 20px;
-  padding-top: calc(20px + env(safe-area-inset-top, 0px));
-  padding-right: calc(20px + env(safe-area-inset-right, 0px));
-  padding-bottom: calc(20px + env(safe-area-inset-bottom, 0px));
-  padding-left: calc(20px + env(safe-area-inset-left, 0px));
+  padding: 24px;
+  padding-top: calc(24px + env(safe-area-inset-top, 0px));
+  padding-right: calc(24px + env(safe-area-inset-right, 0px));
+  padding-bottom: calc(24px + env(safe-area-inset-bottom, 0px));
+  padding-left: calc(24px + env(safe-area-inset-left, 0px));
 }
 
-/* Контент — колонка по центру: на широком экране карточки не растягиваются на всю ширину */
+/* Контент — колонка по центру: на широком экране расписание делится на циферблат и ось времени */
 main {
-  max-width: 800px;
+  max-width: 960px;
   margin-inline: auto;
 }
 
-/* Системные элементы страницы: полоса прокрутки и штатные флажки — в цветах темы */
+/* Системные элементы страницы: полоса прокрутки, выделение и штатные флажки — в цветах темы */
 html {
   scrollbar-color: var(--color-border) var(--color-bg);
-  accent-color: var(--color-accent);
+  accent-color: var(--color-strong);
+}
+
+::selection {
+  background: var(--color-accent);
+  color: var(--color-on-accent);
 }
 
 /* Интерактивные элементы: касание срабатывает сразу (без задержки двойного нажатия)
@@ -166,72 +236,83 @@ button:not(:disabled):not(.auth-password-toggle):active {
    Отступ сверху — как у непустого списка: подсказка или поле ввода не «приклеены» к сообщению */
 .empty-state {
   margin: 16px 0 24px;
-  padding: 24px 16px;
+  padding: 32px 16px;
   color: var(--color-text-muted);
   font-size: 15px;
   text-align: center;
-  border: 1px dashed var(--color-border);
-  border-radius: var(--radius-lg);
 }
 
 .empty-state[hidden] {
   display: none;
 }
 
-h1 {
-  text-align: center;
-  margin-bottom: 20px;
-  color: var(--color-heading);
+/* Кольцо фокуса: заметное с клавиатуры, не показывается после клика мышью */
+.tab:focus-visible,
+.list-input:focus-visible,
+.todo-input:focus-visible,
+.todo-add-button:focus-visible,
+.todo-check:focus-visible,
+.todo-clear:focus-visible,
+.icon-button:focus-visible,
+.purchase-check:focus-visible,
+.purchase-count:focus-visible,
+.purchase-section-toggle:focus-visible,
+.events-past-toggle:focus-visible,
+.list-editor-toggle:focus-visible,
+.shopping-tool:focus-visible,
+.auth-field input:focus-visible,
+.auth-button:focus-visible,
+.auth-link:focus-visible,
+.auth-close:focus-visible,
+.auth-password-toggle:focus-visible,
+.account-status-toggle:focus-visible,
+.account-menu-button:focus-visible,
+.tabs-setting-check:focus-visible,
+.toast-action:focus-visible,
+.history-item-button:focus-visible,
+.history-item-toggle:focus-visible,
+.skip-link:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
 }
 
-/* Вкладки */
+/* Вкладки и верхняя строка ------------------------------------------------------------------------ */
 
 /* Верхняя строка: слева — переключатель вкладок, справа — кнопки аккаунта и конфигурации.
-    Оба блока — одной высоты (44 px), их края совпадают с краями колонки контента.
-    Строка переносится: когда блоки не помещаются в один ряд (узкое окно между телефоном
-    и десктопом), кнопки уходят под переключатель и остаются у правого края */
-
+   Все кнопки строки — 44 px высотой, их края совпадают с краями колонки контента.
+   Строка переносится: когда блоки не помещаются в один ряд (узкое окно между телефоном
+   и десктопом), кнопки уходят под переключатель и остаются у правого края */
 .topbar {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: 12px 16px;
-  margin-bottom: 20px;
+  margin-bottom: 24px;
 }
 
-/* Переключатель — один блок, как «сегментированный контроль»: рамка и фон общие,
-    вкладки внутри — без рамок; активная вкладка — «ползунок» светлее фона (следующие правила) */
+/* Переключатель — сегментированный контроль: одна вторичная поверхность без рамки,
+   вкладки внутри — «таблетки»; активная — насыщенный фон (следующие правила).
+   На узком экране (телефон) вкладки уходят вниз экрана — блок «Телефон» ниже */
 .tabs {
   display: flex;
   flex: none;
   gap: 2px;
-  padding: 3px;
-  background: var(--color-surface);
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius);
-}
-
-/* На узком экране (телефон) вкладки уходят вниз экрана — см. блок «Телефон» ниже;
-   здесь остаётся только строка кнопок аккаунта и конфигурации */
-
-@media (max-width: 560px) {
-  .topbar {
-    margin-bottom: 16px;
-  }
+  padding: 4px;
+  background: var(--color-surface-2);
+  border-radius: var(--radius-pill);
 }
 
 .tab {
   position: relative;
-  padding: 8px 12px;
-  font-family: inherit;
-  font-size: 15px;
+  padding: 8px 14px;
+  font-size: 14px;
   font-weight: 600;
   line-height: 20px;
   white-space: nowrap;
   color: var(--color-text-muted);
   background: none;
   border: 0;
-  border-radius: var(--radius-sm);
+  border-radius: var(--radius-pill);
   cursor: pointer;
   transition:
     color var(--duration-fast),
@@ -239,15 +320,15 @@ h1 {
 }
 
 .tab:hover {
-  color: var(--color-text);
+  color: var(--color-heading);
   background: var(--hover-bg);
 }
 
-/* Активная вкладка — «ползунок»: вторичная поверхность и текст акцентом.
-    Правило стоит после :hover, поэтому наведение активную вкладку не меняет */
+/* Активная вкладка — насыщенная «таблетка» с контрастным текстом.
+   Правило стоит после :hover, поэтому наведение активную вкладку не меняет */
 .tab[aria-selected="true"] {
-  color: var(--color-accent);
-  background: var(--color-surface-2);
+  color: var(--color-on-strong);
+  background: var(--color-strong);
 }
 
 /* Скрытая вкладка — из окна «Настроить вкладки»: её кнопки в переключателе нет */
@@ -256,35 +337,39 @@ h1 {
 }
 
 /* Значок вкладки показан только в нижней панели телефона (блок «Телефон» ниже):
-   на десктопе вкладка — текст, как в исходной странице */
+   на десктопе вкладка — текст */
 .tab-icon {
   display: none;
 }
 
 /* Счётчик на вкладке — кружок с числом в правом верхнем углу кнопки: сколько невыполненных задач
    на вкладке «Задачи» (ui/tabBadge.ts). Цвет акцента; data-level="warn" — жёлтый (задач больше 5),
-   data-level="alert" — красный (больше 10). Ободок в цвет блока переключателя отделяет кружок
+   data-level="alert" — красный (больше 10). Ободок в цвет фона под кружком отделяет его
    от вкладки; z-index поднимает его над соседней вкладкой, на которую он заходит.
    На телефоне кружок — у угла значка (блок «Телефон» ниже) */
 .tab-badge {
   position: absolute;
-  top: -8px;
-  right: -6px;
+  top: -7px;
+  right: -8px;
   z-index: 1;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  min-width: 18px;
-  height: 18px;
-  padding: 0 3px;
+  min-width: 20px;
+  height: 20px;
+  padding: 0 5px;
   font-size: 11px;
   font-weight: 700;
   line-height: 1;
   font-variant-numeric: tabular-nums;
   color: var(--color-on-accent);
   background: var(--color-accent);
-  border: 2px solid var(--color-surface);
-  border-radius: 999px;
+  border: 2px solid var(--color-surface-2);
+  border-radius: var(--radius-pill);
+}
+
+.tab[aria-selected="true"] .tab-badge {
+  border-color: var(--color-strong);
 }
 
 .tab-badge[hidden] {
@@ -301,108 +386,71 @@ h1 {
   background: var(--color-badge-danger);
 }
 
-.tab:focus-visible,
-.list-input:focus-visible,
-.todo-input:focus-visible,
-.todo-add-button:focus-visible,
-.todo-check:focus-visible,
-.todo-clear:focus-visible,
-.icon-button:focus-visible,
-.purchase-check:focus-visible,
-.purchase-count:focus-visible,
-.purchase-section-toggle:focus-visible,
-.list-editor-toggle:focus-visible,
-.shopping-tool:focus-visible,
-.auth-field input:focus-visible,
-.auth-button:focus-visible,
-.auth-link:focus-visible,
-.auth-close:focus-visible,
-.auth-password-toggle:focus-visible,
-.account-status-toggle:focus-visible,
-.account-menu-button:focus-visible,
-.tabs-setting-check:focus-visible,
-.toast-action:focus-visible,
-.history-item-button:focus-visible,
-.skip-link:focus-visible {
-  outline: 2px solid var(--focus-ring);
-  outline-offset: 2px;
-}
-
-/* Кольцо фокуса ячеек переключателя — внутри ячейки: снаружи оно заходило бы
-    на соседние вкладки и рамку блока */
+/* Кольцо фокуса ячеек переключателя — внутри ячейки: снаружи оно заходило бы на соседние вкладки */
 .tab:focus-visible {
   outline-offset: -2px;
 }
 
-/* Кнопки правого края строки: индикатор синхронизации, аккаунт и конфигурация — той же
-    высоты (44 px), что и переключатель. margin-left: auto прижимает блок к правому краю —
-    и в один ряд с переключателем, и когда блок перенёсся под него */
+/* Поля ввода при фокусе — рамка акцента и мягкое кольцо вокруг: жёсткий контур поверх рамки
+   давал бы двойную линию */
+.list-input:focus-visible,
+.todo-input:focus-visible,
+.auth-field input:focus-visible,
+.purchase-count:focus-visible,
+.purchase-unit:focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--color-accent) 40%, transparent);
+}
 
+/* Кнопки правого края строки: индикатор синхронизации, аккаунт и конфигурация.
+   margin-left: auto прижимает блок к правому краю — и в один ряд с переключателем,
+   и когда блок перенёсся под него */
 .topbar-actions {
   /* От этого блока позиционируются всплывающие блоки его кнопок: меню аккаунта и текст статуса */
   position: relative;
   display: flex;
   flex: none;
   align-items: center;
-  gap: 8px;
+  gap: 4px;
   margin-left: auto;
 }
 
-/* Кнопки конфигурации — один блок, как переключатель вкладок: рамка и фон общие,
-    кнопки внутри — без рамок */
+/* Кнопки конфигурации — две «тихие» кнопки-иконки без общей рамки */
 .toolbar {
   display: flex;
   flex: none;
   gap: 2px;
-  padding: 3px;
-  background: var(--color-surface);
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius);
 }
 
+/* Кнопка-иконка: 44 × 44, без рамки; при наведении подсвечивается фон */
 .icon-button {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 40px;
-  min-height: 40px;
+  width: 44px;
+  min-height: 44px;
   padding: 0;
   color: var(--color-text-muted);
-  background: var(--color-surface);
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius);
-  cursor: pointer;
-}
-
-.icon-button:hover {
-  color: var(--color-heading);
-  border-color: var(--color-accent);
-}
-
-/* Ячейки блока конфигурации: 36 px (36 + отступы и рамка блока = 44 px — высота строки);
-    наведение — подсветка фона, кольцо фокуса — внутри ячейки */
-.toolbar .icon-button {
-  width: 36px;
-  min-height: 36px;
   background: none;
   border: 0;
-  border-radius: var(--radius-sm);
+  border-radius: 12px;
+  cursor: pointer;
   transition:
     color var(--duration-fast),
     background-color var(--duration-fast);
 }
 
-.toolbar .icon-button:hover {
+.icon-button:hover {
+  color: var(--color-heading);
   background: var(--hover-bg);
 }
 
-.toolbar .icon-button:focus-visible {
+.icon-button:focus-visible {
   outline-offset: -2px;
 }
 
 /* Иконки интерфейса (ui/icons.ts): SVG в цвете элемента, по умолчанию 20 px;
    кнопки, их содержащие, — центрируют иконку сами */
-
 .icon {
   display: block;
   flex: none;
@@ -410,19 +458,21 @@ h1 {
   height: 20px;
 }
 
-/* Поля ввода списков: общее оформление. Высота — по содержимому (field-sizing: content):
-   от min-height до 60 % высоты экрана, дальше поле прокручивается. Браузер без field-sizing
-   показывает поле фиксированной высоты — как прежде. */
+/* Поля текста списков ---------------------------------------------------------------------------- */
 
+/* Поле текста списка («Изменить расписание», «Изменить список»). Высота — по содержимому
+   (field-sizing: content): от min-height до 60 % высоты экрана, дальше поле прокручивается.
+   Браузер без field-sizing показывает поле фиксированной высоты — как прежде. */
 .list-input {
   width: 100%;
   background: var(--color-surface);
   color: var(--color-text);
   border: 1px solid var(--color-border);
   border-radius: var(--radius);
-  padding: 12px;
-  font-family: monospace;
+  padding: 14px 16px;
+  font-family: var(--font-mono);
   font-size: 14px;
+  line-height: 1.5;
   resize: vertical;
 }
 
@@ -451,26 +501,24 @@ h1 {
   border-color: var(--color-accent);
 }
 
-/* Свёрнутый блок текста списка — «Изменить расписание» и «Изменить список»: под кнопкой-заголовком
-   (та же, что у «Прошедшие сегодня») скрыты поле и подсказка формата. Поле показывается, только
-   когда его открывают, — и не занимает места; отступ до заголовка задаёт предшествующий блок:
-   margin-bottom списка (24 px), а в расписании — блока прошедших событий (8 px) */
+/* Свёрнутый блок текста списка: под кнопкой-заголовком скрыты поле и подсказка формата.
+   Поле показывается, только когда его открывают, — и не занимает места */
 .list-editor-body {
   margin-top: 4px;
 }
 
 .hint {
   margin-top: 8px;
-  font-size: 14px;
+  font-size: 13px;
   color: var(--color-text-muted);
 }
 
-/* Сообщения */
+/* Сообщения --------------------------------------------------------------------------------------- */
 
 .notice {
   margin-top: 16px;
-  padding: 10px 16px;
-  border-radius: var(--radius);
+  padding: 12px 16px;
+  border-radius: 12px;
   font-size: 14px;
 }
 
@@ -480,7 +528,6 @@ h1 {
 }
 
 /* Сообщение об успехе — тем же блоком, но в цвет акцента */
-
 .notice-info {
   color: var(--color-accent);
   background: var(--color-info-bg);
@@ -488,8 +535,8 @@ h1 {
 
 .issues {
   margin-top: 16px;
-  padding: 10px 16px;
-  border-radius: var(--radius);
+  padding: 12px 16px;
+  border-radius: 12px;
   background: var(--color-warning-bg);
   color: var(--color-text);
   font-size: 14px;
@@ -507,12 +554,22 @@ h1 {
 }
 
 .issue-code {
-  font-family: monospace;
+  font-family: var(--font-mono);
+}
+
+/* Расписание: циферблат и ось времени ------------------------------------------------------------- */
+
+/* Панель расписания: ширина колонки времени и положение оси — общие для строк
+   и заголовков свёрнутых блоков, чтобы стрелки стояли на оси */
+#panel-schedule {
+  --time-col: 3.25rem;
+  --rail-x: calc(var(--time-col) + 30px);
 }
 
 /* Список событий — в панели идёт первым, поле ввода расположено под ним.
-   Пустой список высоты не занимает — сообщение пустого состояния идёт сразу под ним */
-
+   Пустой список высоты не занимает — сообщение пустого состояния идёт сразу под ним.
+   На широком экране список — две колонки: циферблат слева (остаётся на месте при прокрутке),
+   ось времени справа */
 .events {
   margin-bottom: 24px;
   list-style: none;
@@ -523,59 +580,225 @@ h1 {
 }
 
 .event {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  padding: 10px 16px;
-  margin: 6px 0;
-  border-radius: var(--radius);
-  background: var(--color-surface);
-  transition:
-    background-color 0.3s,
-    color 0.3s;
+  border-radius: var(--radius-lg);
 }
 
-/* Ближайшее событие: название на одной строке, под ним — крупный отсчёт.
-   Цифры одной ширины (tabular-nums): отсчёт не дёргается, когда меняются цифры */
+/* --progress — пройденная доля интервала до ближайшего события (0…1), её ставит
+   ui/dayScheduleView.ts на строку события. Зарегистрированная как наследуемое число,
+   она попадает в диск циферблата и плавно переходит от нуля к значению — единственное
+   «само» движение на странице: циферблат наполняется при загрузке */
+@property --progress {
+  syntax: '<number>';
+  inherits: true;
+  initial-value: 0;
+}
+
+/* Ближайшее событие — циферблат: слева кольцо с крупным числом, справа время, пиктограмма
+   и название. Цифры одной ширины (tabular-nums): отсчёт не дёргается, когда меняются цифры */
 .event.next {
-  flex-direction: column;
-  align-items: stretch;
-  gap: 4px;
-  padding: 14px 16px;
-  font-weight: 700;
-  color: var(--color-next);
-  background: var(--color-next-bg);
-}
-
-.event-left {
+  --dial: 7.5rem;
+  --ring: 4px;
   display: flex;
   align-items: center;
-  gap: 10px;
-  font-size: 16px;
+  gap: 20px;
+  margin-bottom: 24px;
+  padding: 20px;
+  background: var(--color-hero-bg);
 }
 
-.event-time {
-  color: var(--color-text-muted);
-  min-width: 50px;
-}
-
-.event-emoji {
-  font-size: 20px;
-}
-
-.event-label {
+/* Время — строкой над названием; пиктограмма и название — строкой под ним.
+   Без пиктограммы колонка схлопывается и название встаёт к левому краю */
+.event.next .event-left {
+  display: grid;
   flex: 1;
+  grid-template-columns: auto minmax(0, 1fr);
+  grid-template-areas:
+    'time time'
+    'emoji label';
+  row-gap: 6px;
+  min-width: 0;
 }
 
-/* Свёрнутые блоки: «Прошедшие сегодня · N» под списком будущих (его строки — приглушённые
-   карточки без отсчёта) и поле текста списка («Изменить расписание», «Изменить список») —
-   кнопка-заголовок одного вида: приглушённый текст и стрелка акцентом, вниз у развёрнутого
-   блока и повёрнутая влево у свёрнутого (CSS по aria-expanded) */
+.event.next .event-time {
+  grid-area: time;
+  font-size: 15px;
+  font-weight: 500;
+  color: var(--color-accent);
+}
 
-/* Под списком будущих событий блоку прошедших хватает небольшого отступа до следующей
-   строки-заголовка («Изменить расписание»): две второстепенные строки читаются группой */
+.event.next .event-emoji {
+  grid-area: emoji;
+  margin-right: 10px;
+  font-size: 30px;
+  line-height: 1;
+}
+
+.event.next .event-label {
+  grid-area: label;
+  align-self: center;
+  font-size: 24px;
+  font-weight: 700;
+  line-height: 1.2;
+  letter-spacing: -0.01em;
+  color: var(--color-heading);
+  overflow-wrap: anywhere;
+}
+
+/* Диск циферблата — отсчёт. Кольцо рисует псевдоэлемент: дуга акцента (по --progress)
+   поверх тихой дорожки, вырезанные маской в кольцо толщиной --ring. Внутри — «через» мелко,
+   число крупно, «мин» мелко (части ставит ui/dayScheduleView.ts) */
+.event.next .event-remaining {
+  order: -1;
+  position: relative;
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  width: var(--dial);
+  height: var(--dial);
+  border-radius: 50%;
+  background: var(--color-hero-dial);
+  color: var(--color-text-muted);
+  font-size: 13px;
+  line-height: 1.1;
+  text-align: center;
+  transition: --progress 700ms cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+
+.event.next .event-remaining::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  background: conic-gradient(
+    var(--color-accent) calc(var(--progress) * 1turn),
+    color-mix(in srgb, var(--color-heading) 16%, transparent) 0
+  );
+  -webkit-mask: radial-gradient(farthest-side, transparent calc(100% - var(--ring)), #000 calc(100% - var(--ring) + 1px));
+  mask: radial-gradient(farthest-side, transparent calc(100% - var(--ring)), #000 calc(100% - var(--ring) + 1px));
+}
+
+.event-remaining-value {
+  margin: 2px 0;
+  font-size: 48px;
+  font-weight: 800;
+  line-height: 1;
+  letter-spacing: -0.03em;
+  font-variant-numeric: tabular-nums;
+  color: var(--color-heading);
+  white-space: nowrap;
+}
+
+/* С часами значение длиннее («1ч 5», «12ч 30») — мельче, чтобы поместиться в диске */
+.event-remaining-value-long {
+  font-size: 30px;
+  letter-spacing: -0.02em;
+}
+
+/* «Сейчас» — одно слово, без частей: крупно и в цвете названия */
+.event.next .event-remaining:not(:has(.event-remaining-value)) {
+  font-size: 20px;
+  font-weight: 700;
+  color: var(--color-heading);
+}
+
+/* Остальные события дня — ось времени: колонка времени, ось с точкой события,
+   пиктограмма и название. Строки вплотную друг к другу — линия оси непрерывна */
+.event:not(.next) {
+  position: relative;
+  display: flex;
+  align-items: center;
+}
+
+/* Линия оси — от первой точки до последней: у строки под циферблатом (или первой в списке)
+   она начинается в точке, у последней — в точке заканчивается */
+.event:not(.next)::before {
+  content: '';
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: var(--rail-x);
+  width: 2px;
+  margin-left: -1px;
+  border-radius: 1px;
+  background: var(--timeline);
+}
+
+/* Точка события на оси */
+.event:not(.next)::after {
+  content: '';
+  position: absolute;
+  top: 50%;
+  left: var(--rail-x);
+  width: 8px;
+  height: 8px;
+  margin: -4px 0 0 -4px;
+  border-radius: 50%;
+  background: var(--timeline-dot);
+}
+
+.event.next + .event::before,
+.event:not(.next):first-child::before {
+  top: 50%;
+}
+
+.event:not(.next):last-child::before {
+  bottom: 50%;
+}
+
+.event:not(.next) .event-left {
+  display: flex;
+  align-items: center;
+  width: 100%;
+  min-height: 52px;
+  padding-right: 12px;
+}
+
+/* Время — правым краем к оси: цифры всех строк стоят одной колонкой. Отступ до оси — 48 px:
+   пиктограмма (или название без пиктограммы) начинается правее точки с запасом */
+.event:not(.next) .event-time {
+  flex: none;
+  width: var(--time-col);
+  margin-right: 48px;
+  text-align: right;
+  font-size: 15px;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  color: var(--color-text-muted);
+}
+
+.event:not(.next) .event-emoji {
+  margin-right: 12px;
+  font-size: 22px;
+  line-height: 1;
+}
+
+.event:not(.next) .event-label {
+  font-size: 16px;
+  font-weight: 500;
+  overflow-wrap: anywhere;
+}
+
+/* Отсчёт есть только у циферблата */
+.event:not(.next) .event-remaining {
+  display: none;
+}
+
+/* Свёрнутые блоки: «Прошедшие сегодня · N» под осью будущих событий и поле текста списка
+   («Изменить расписание», «Изменить список») — кнопка-заголовок одного вида: приглушённый текст
+   и стрелка, вниз у развёрнутого блока и повёрнутая влево у свёрнутого (CSS по aria-expanded).
+   В расписании стрелка стоит на оси времени — блок сдвинут, чтобы его центр пришёлся на ось */
+
 .events-past {
   margin-bottom: 8px;
+}
+
+#panel-schedule .events-past-toggle,
+#panel-schedule .list-editor-toggle {
+  /* Сдвиг до оси заменяет ширину «во всю строку»: иначе строка выйдет за край экрана */
+  width: auto;
+  margin-left: calc(var(--rail-x) - 16px);
 }
 
 .events-past[hidden],
@@ -589,21 +812,24 @@ h1 {
   align-items: center;
   gap: 8px;
   width: 100%;
-  padding: 8px 16px;
+  min-height: 44px;
+  padding: 8px;
   color: var(--color-text-muted);
-  font-family: inherit;
   font-size: 14px;
   font-weight: 600;
   text-align: left;
   background: none;
   border: 0;
-  border-radius: var(--radius);
+  border-radius: var(--radius-sm);
   cursor: pointer;
+  transition:
+    color var(--duration-fast),
+    background-color var(--duration-fast);
 }
 
 .events-past-toggle:hover,
 .list-editor-toggle:hover {
-  color: var(--color-text);
+  color: var(--color-heading);
   background: var(--hover-bg);
 }
 
@@ -612,7 +838,7 @@ h1 {
   display: inline-flex;
   flex: none;
   width: 16px;
-  color: var(--color-accent);
+  color: var(--color-text-muted);
 }
 
 .events-past-marker .icon,
@@ -620,6 +846,11 @@ h1 {
   width: 16px;
   height: 16px;
   transition: transform var(--duration-base);
+}
+
+.events-past-toggle:hover .events-past-marker,
+.list-editor-toggle:hover .list-editor-marker {
+  color: var(--color-accent);
 }
 
 .events-past-toggle[aria-expanded="false"] .events-past-marker .icon,
@@ -631,13 +862,17 @@ h1 {
   font-variant-numeric: tabular-nums;
 }
 
+/* Прошедшие события — та же ось с полыми точками, приглушённые; линия идёт от заголовка блока */
 .events-history {
-  margin: 4px 0 0;
+  margin: 0;
 }
 
-.event.past {
-  padding: 8px 16px;
-  color: var(--color-text-muted);
+.events-history .event:first-child::before {
+  top: -6px;
+}
+
+.event.past .event-left {
+  min-height: 36px;
 }
 
 .event.past .event-time,
@@ -649,19 +884,62 @@ h1 {
   color: var(--color-text-muted);
 }
 
-.event-remaining {
-  color: var(--color-accent);
-  font-size: 14px;
-  white-space: nowrap;
+.event.past::after {
+  width: 8px;
+  height: 8px;
+  background: var(--color-bg);
+  box-shadow: inset 0 0 0 2px var(--timeline-dot);
 }
 
-.event.next .event-remaining {
-  font-size: 30px;
-  font-variant-numeric: tabular-nums;
-  line-height: 1.15;
+/* На широком экране панель — две колонки: циферблат слева (остаётся на месте при прокрутке),
+   ось времени и заголовки под ней — справа. Колонки списка — те же, что у панели (subgrid):
+   строки списка распределяются по ним; браузер без subgrid показывает список собственными
+   колонками — циферблат и ось так же рядом */
+@media (min-width: 900px) {
+  /* Панель получает собственный display — скрытие атрибутом hidden надо вернуть явным правилом */
+  #panel-schedule[hidden] {
+    display: none;
+  }
+
+  #panel-schedule {
+    display: grid;
+    grid-template-columns: 22rem minmax(0, 1fr);
+    column-gap: 40px;
+    align-items: start;
+  }
+
+  #events {
+    grid-column: 1 / -1;
+    display: grid;
+    grid-template-columns: subgrid;
+  }
+
+  #events > .event.next {
+    grid-column: 1;
+    grid-row: 1 / span 400;
+    align-self: start;
+    position: sticky;
+    top: calc(24px + env(safe-area-inset-top, 0px));
+    margin-bottom: 0;
+  }
+
+  #events > .event:not(.next) {
+    grid-column: 2;
+  }
+
+  #panel-schedule > .events-past,
+  #panel-schedule > .list-editor {
+    grid-column: 2;
+  }
+
+  #panel-schedule > .empty-state,
+  #panel-schedule > .notice,
+  #panel-schedule > .issues {
+    grid-column: 1 / -1;
+  }
 }
 
-/* Задачи */
+/* Задачи ------------------------------------------------------------------------------------------ */
 
 .todo-add {
   display: flex;
@@ -671,7 +949,8 @@ h1 {
 .todo-input {
   flex: 1;
   min-width: 0;
-  padding: 12px;
+  height: 48px;
+  padding: 0 16px;
   background: var(--color-surface);
   color: var(--color-text);
   border: 1px solid var(--color-border);
@@ -680,28 +959,33 @@ h1 {
   font-size: 16px;
 }
 
+.todo-input::placeholder {
+  color: var(--color-text-muted);
+}
+
 .todo-input:focus {
   border-color: var(--color-accent);
 }
 
-/* Кнопка добавления задачи — иконка «плюс»; по высоте равна полю рядом */
+/* Кнопка добавления задачи — заливка акцента с «плюсом»; по высоте равна полю рядом:
+   главное действие вкладки */
 .todo-add-button {
   flex: none;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 46px;
+  width: 48px;
   padding: 0;
-  color: var(--color-text-muted);
-  background: var(--color-surface);
-  border: 1px solid var(--color-border);
+  color: var(--color-on-accent);
+  background: var(--color-accent);
+  border: 0;
   border-radius: var(--radius);
   cursor: pointer;
+  transition: filter var(--duration-fast);
 }
 
 .todo-add-button:hover {
-  color: var(--color-heading);
-  border-color: var(--color-accent);
+  filter: brightness(1.08);
 }
 
 .todo-add-button .icon {
@@ -710,7 +994,7 @@ h1 {
 }
 
 .todo-list {
-  margin-top: 16px;
+  margin-top: 12px;
   list-style: none;
 }
 
@@ -718,55 +1002,71 @@ h1 {
   margin-top: 0;
 }
 
-/* Строка задачи целиком отмечает задачу по клику — не только галочка */
-
+/* Строка задачи целиком отмечает задачу по клику — не только галочка. Строки без карточек:
+   их ритм задаёт колонка отметок, фон подсвечивается при наведении */
 .todo {
   display: flex;
   align-items: center;
   gap: 12px;
-  padding: 8px 16px;
-  margin: 6px 0;
+  min-height: 52px;
+  padding: 8px 8px 8px 6px;
+  margin: 2px 0;
   border-radius: var(--radius);
-  background: var(--color-surface);
-  transition: opacity 0.3s;
+  transition:
+    background-color var(--duration-fast),
+    opacity var(--duration-slow);
   cursor: pointer;
 }
 
-/* Кнопка-отметка — монохромная: круг с галочкой в цвете текста; у выполненной задачи
-   заливается насыщенным фоном, галочка — контрастным цветом (в тёмной теме — белый круг
-   с чёрной галочкой, как в исходной странице, в светлой — тёмный круг с белой) */
+.todo:hover {
+  background: var(--hover-bg);
+}
 
+/* Кнопка-отметка — монохромный круг. Невыполненная — контур; галочка скрыта и появляется
+   при наведении на строку (подсказка, что будет). Выполненная — насыщенный фон
+   с контрастной галочкой: «выполнено» везде — заливка */
 .todo-check {
   flex: none;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 28px;
-  height: 28px;
+  width: 26px;
+  height: 26px;
   padding: 0;
-  font-family: inherit;
-  font-size: 16px;
-  font-weight: 700;
-  line-height: 1;
   color: var(--color-strong);
   background-color: transparent;
-  border: 2px solid var(--color-strong);
+  border: 2px solid var(--color-text-muted);
   border-radius: 50%;
   cursor: pointer;
-}
-
-.todo-check:hover {
-  background-color: var(--color-surface-2);
-}
-
-.todo-check[aria-pressed="true"] {
-  color: var(--color-on-strong);
-  background-color: var(--color-strong);
+  transition:
+    border-color var(--duration-fast),
+    background-color var(--duration-fast),
+    color var(--duration-fast);
 }
 
 .todo-check .icon {
   width: 16px;
   height: 16px;
+  opacity: 0;
+  transition: opacity var(--duration-fast);
+}
+
+.todo:hover .todo-check:not([aria-pressed="true"]) .icon {
+  opacity: 0.45;
+}
+
+.todo:hover .todo-check:not([aria-pressed="true"]) {
+  border-color: var(--color-heading);
+}
+
+.todo-check[aria-pressed="true"] {
+  color: var(--color-on-strong);
+  background-color: var(--color-strong);
+  border-color: var(--color-strong);
+}
+
+.todo-check[aria-pressed="true"] .icon {
+  opacity: 1;
 }
 
 /* Задача выполнена — кнопка-отметка её строки на новом месте подпрыгивает (ui/todoView.ts: popCheck):
@@ -789,15 +1089,8 @@ h1 {
   animation: todo-check-pop 360ms cubic-bezier(0.2, 0.8, 0.3, 1.2);
 }
 
-@media (prefers-reduced-motion: reduce) {
-  .todo-check-pop {
-    animation: none;
-  }
-}
-
 /* Блок текста строки: название и под ним приглушённая подпись возраста — «2 часа назад»
    с иконкой часов; у задачи без корректной даты создания подпись скрыта */
-
 .todo-body {
   display: flex;
   flex: 1;
@@ -808,6 +1101,7 @@ h1 {
 
 .todo-title {
   font-size: 16px;
+  font-weight: 500;
   overflow-wrap: anywhere;
 }
 
@@ -849,9 +1143,9 @@ h1 {
   text-decoration: line-through;
 }
 
-/* Кнопки действий строки — «Изменить» и «Удалить»: на десктопе видны при наведении на строку
-   и когда фокус внутри строки (в том числе на самих кнопках), на телефоне — всегда */
-
+/* Кнопки действий строки — «Переместить», «Изменить» и «Удалить»: на десктопе видны
+   при наведении на строку и когда фокус внутри строки (в том числе на самих кнопках),
+   на телефоне — всегда */
 .todo-actions {
   display: inline-flex;
   flex: none;
@@ -935,34 +1229,35 @@ h1 {
   margin: -5px -9px;
   font: inherit;
   color: var(--color-text);
-  background: var(--color-bg);
+  background: var(--color-surface);
   border: 1px solid var(--color-accent);
   border-radius: var(--radius-sm);
 }
 
 /* «Очистить всё» — под списком справа; пока список пуст, кнопка недоступна */
-
 .todo-footer {
   display: flex;
   justify-content: flex-end;
-  margin-top: 10px;
+  margin-top: 12px;
 }
 
 .todo-clear {
-  padding: 8px 16px;
-  font-family: inherit;
+  padding: 8px 12px;
   font-size: 14px;
+  font-weight: 600;
   color: var(--color-text-muted);
-  background: var(--color-surface);
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius);
+  background: none;
+  border: 0;
+  border-radius: var(--radius-sm);
   cursor: pointer;
+  transition:
+    color var(--duration-fast),
+    background-color var(--duration-fast);
 }
 
-/* «Очистить всё» — под списком справа, опасная кнопка: пока список пуст, она недоступна */
+/* Опасная кнопка: краснеет при наведении */
 .todo-clear:hover:not(:disabled) {
   color: var(--color-danger);
-  border-color: var(--color-danger);
   background: var(--color-danger-bg);
 }
 
@@ -971,34 +1266,37 @@ h1 {
   cursor: default;
 }
 
-/* Покупки — список продуктов над полем ввода списка, как у расписания */
+/* Покупки ----------------------------------------------------------------------------------------- */
 
-/* Строка над списком: слева кнопка «Скопировать некупное», справа  иконка «Выделить все»;
+/* Строка над списком: слева кнопка «Скопировать некупное», справа — иконка «Выделить все»;
    пока нечего копировать или список пуст, соответствующая кнопка недоступна */
-
-
 .shopping-toolbar {
   display: flex;
   flex-wrap: wrap;
   justify-content: flex-end;
   gap: 8px;
-  margin-bottom: 6px;
+  margin-bottom: 8px;
 }
 
+/* Вторичная кнопка — вторичная поверхность без рамки */
 .shopping-tool {
-  padding: 8px 16px;
-  font-family: inherit;
+  min-height: 40px;
+  padding: 0 16px;
   font-size: 14px;
-  color: var(--color-text-muted);
-  background: var(--color-surface);
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius);
+  font-weight: 600;
+  color: var(--color-text);
+  background: var(--color-surface-2);
+  border: 0;
+  border-radius: 12px;
   cursor: pointer;
+  transition:
+    color var(--duration-fast),
+    filter var(--duration-fast);
 }
 
 .shopping-tool:hover:not(:disabled) {
-  color: var(--color-accent);
-  border-color: var(--color-accent);
+  color: var(--color-heading);
+  filter: brightness(1.08);
 }
 
 .shopping-tool:disabled {
@@ -1006,21 +1304,19 @@ h1 {
   cursor: default;
 }
 
-/* Та же кнопка одной иконкой, без текста — «Выделить все» / «Снять выделение»: квадрат
-   по высоте соседних кнопок; имя и подсказку ставит представление */
+/* Та же кнопка одной иконкой, без текста — «Выделить все» / «Снять выделение»:
+   квадрат по высоте соседней кнопки; имя и подсказку ставит представление */
 .shopping-tool-icon {
   display: inline-flex;
   align-items: center;
   justify-content: center;
   width: 40px;
-  min-height: 40px;
   padding: 0;
 }
 
 /* Сообщение о копировании списка: между строкой кнопок и списком, тем же блоком, что сообщения конфигурации */
-
 .shopping-copy-notice {
-  margin: 0 0 6px;
+  margin: 0 0 8px;
 }
 
 .purchases {
@@ -1033,10 +1329,10 @@ h1 {
 }
 
 /* Группа продуктов одной категории: кнопка-заголовок (клик сворачивает и разворачивает группу)
-   и вложенный список частей группы — строк продуктов и подгрупп */
-
+   и вложенный список частей группы — строк продуктов и подгрупп. Заголовок — как строка оси
+   времени: имя жирнее, справа счётчик; под ним продукты идут вдоль тонкой линии */
 .purchase-section {
-  margin: 10px 0;
+  margin-top: 12px;
 }
 
 .purchase-section-toggle {
@@ -1044,20 +1340,21 @@ h1 {
   align-items: center;
   gap: 10px;
   width: 100%;
-  padding: 8px 12px;
-  font-family: inherit;
-  font-size: 16px;
-  font-weight: 600;
+  min-height: 44px;
+  padding: 6px 8px;
+  font-size: 15px;
+  font-weight: 700;
   text-align: left;
   color: var(--color-heading);
-  background: var(--color-surface);
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius);
+  background: none;
+  border: 0;
+  border-radius: var(--radius-sm);
   cursor: pointer;
+  transition: background-color var(--duration-fast);
 }
 
 .purchase-section-toggle:hover {
-  border-color: var(--color-accent);
+  background: var(--hover-bg);
 }
 
 /* Значок-стрелка заголовка группы: развёрнутая — вниз, свёрнутая — повёрнута на 90° влево */
@@ -1065,7 +1362,7 @@ h1 {
   flex: none;
   display: inline-flex;
   width: 16px;
-  color: var(--color-accent);
+  color: var(--color-text-muted);
 }
 
 .purchase-section-marker .icon {
@@ -1084,38 +1381,47 @@ h1 {
   overflow-wrap: anywhere;
 }
 
+/* Счётчик «куплено / всего» — таблетка вторичной поверхности */
 .purchase-section-count {
   flex: none;
+  padding: 2px 8px;
+  font-size: 13px;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
   color: var(--color-text-muted);
-  font-size: 14px;
-  font-weight: 400;
+  background: var(--color-surface-2);
+  border-radius: var(--radius-pill);
 }
 
+/* Линия группы — под стрелкой заголовка */
 .purchase-section-list {
   list-style: none;
-  margin-top: 4px;
-  padding-left: 12px;
+  margin: 2px 0 0 15px;
+  padding-left: 13px;
+  border-left: 2px solid var(--color-border);
 }
 
 /* Строка продукта: флажок «куплено» с названием, поле количества и единицы.
    --purchase-pad-y — вертикальные внутренние отступы строки; на них заходит метка флажка */
-
 .purchase {
-  --purchase-pad-y: 10px;
+  --purchase-pad-y: 8px;
   display: flex;
   align-items: center;
   gap: 12px;
-  padding: var(--purchase-pad-y) 16px;
-  margin: 6px 0;
-  border-radius: var(--radius);
-  background: var(--color-surface);
+  padding: var(--purchase-pad-y) 8px var(--purchase-pad-y) 6px;
+  margin: 2px 0;
+  border-radius: 12px;
+  transition: background-color var(--duration-fast);
+}
+
+.purchase:hover {
+  background: var(--hover-bg);
 }
 
 /* Метка флажка с названием: клик по названию отмечает продукт так же, как клик по флажку.
    Метка растянута на всю высоту строки, включая её вертикальные внутренние отступы:
-   align-self: stretch — по содержиму строки, отрицательный margin сверху и снизу —
+   align-self: stretch — по содержимому строки, отрицательный margin сверху и снизу —
    на высоту этих отступов; нажимать можно во всю высоту строки, не целясь в квадратик */
-
 .purchase-toggle {
   display: flex;
   flex: 1;
@@ -1127,10 +1433,10 @@ h1 {
   cursor: pointer;
 }
 
-/* Флажок «куплено»: оформлен сам (appearance: none) — квадрат с галочкой в цвете акцента;
-   input.purchase-check остаётся настоящим флажком: клавиатура и программы чтения с экрана
-   работают с ним как обычно. В режиме принудительных цветов — штатный флажок */
-
+/* Флажок «куплено»: оформлен сам (appearance: none) — скруглённый квадрат; отмеченный
+   заливается, как отметка задачи. input.purchase-check остаётся настоящим флажком:
+   клавиатура и программы чтения с экрана работают с ним как обычно.
+   В режиме принудительных цветов — штатный флажок */
 .purchase-check {
   appearance: none;
   flex: none;
@@ -1139,29 +1445,32 @@ h1 {
   width: 22px;
   height: 22px;
   margin: 0;
-  background: var(--color-surface);
+  background-color: transparent;
   border: 2px solid var(--color-text-muted);
-  border-radius: var(--radius-sm);
+  border-radius: 7px;
   cursor: pointer;
+  transition:
+    border-color var(--duration-fast),
+    background-color var(--duration-fast);
 }
 
 .purchase-check::before {
   content: '';
   width: 12px;
   height: 12px;
-  background: var(--color-on-accent);
+  background: var(--color-on-strong);
   clip-path: polygon(14% 44%, 0 65%, 50% 100%, 100% 16%, 80% 0%, 43% 62%);
   transform: scale(0);
   transition: transform var(--duration-fast);
 }
 
-.purchase-check:hover {
-  border-color: var(--color-accent);
+.purchase-toggle:hover .purchase-check {
+  border-color: var(--color-heading);
 }
 
 .purchase-check:checked {
-  background: var(--color-accent);
-  border-color: var(--color-accent);
+  background: var(--color-strong);
+  border-color: var(--color-strong);
 }
 
 .purchase-check:checked::before {
@@ -1182,39 +1491,43 @@ h1 {
   flex: 1;
   min-width: 0;
   font-size: 16px;
+  font-weight: 500;
   overflow-wrap: anywhere;
 }
 
-.purchase-count {
+.purchase-count,
+.purchase-unit {
   flex: none;
-  width: 84px;
-  padding: 6px 8px;
-  background: var(--color-bg);
+  height: 36px;
+  padding: 0 8px;
+  background: var(--color-surface);
   color: var(--color-text);
   border: 1px solid var(--color-border);
-  border-radius: var(--radius);
+  border-radius: var(--radius-sm);
   font-family: inherit;
-  font-size: 16px;
+}
+
+.purchase-count:focus,
+.purchase-unit:focus {
+  border-color: var(--color-accent);
+}
+
+/* Количество — число, правым краем */
+.purchase-count {
+  width: 80px;
+  font-size: 15px;
   text-align: right;
 }
 
 /* Стрелки счётчика поля number — внутренний псевдоэлемент (Chromium, WebKit):
    отступ от введённого числа до стрелок — 5 px */
-
 .purchase-count::-webkit-inner-spin-button {
   margin-left: 5px;
 }
 
 /* Единицы — поле: правятся прямо в строке; без единиц поле пустое с подсказкой «ед.» */
 .purchase-unit {
-  flex: none;
-  width: 84px;
-  padding: 6px 8px;
-  color: var(--color-text-muted);
-  background: var(--color-bg);
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius);
-  font-family: inherit;
+  width: 72px;
   font-size: 14px;
 }
 
@@ -1240,7 +1553,10 @@ h1 {
   border-radius: var(--radius-sm);
   cursor: pointer;
   opacity: 0;
-  transition: opacity var(--duration-fast);
+  transition:
+    opacity var(--duration-fast),
+    color var(--duration-fast),
+    background-color var(--duration-fast);
 }
 
 .purchase:hover .purchase-delete,
@@ -1265,7 +1581,7 @@ h1 {
   padding: 4px 8px;
   font: inherit;
   color: var(--color-text);
-  background: var(--color-bg);
+  background: var(--color-surface);
   border: 1px solid var(--color-accent);
   border-radius: var(--radius-sm);
 }
@@ -1280,19 +1596,17 @@ h1 {
 }
 
 /* Подгруппа продуктов с общим началом названия: заголовок и вложенный список строк */
-
 .purchase-group {
   margin: 6px 0;
-  padding: 6px 10px 0;
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius);
+  padding: 2px 0 2px 12px;
+  border-left: 2px solid var(--color-border);
 }
 
 .purchase-group-title {
   display: block;
   padding: 4px 6px 2px;
   color: var(--color-text-muted);
-  font-size: 14px;
+  font-size: 13px;
   font-weight: 600;
 }
 
@@ -1300,44 +1614,7 @@ h1 {
   list-style: none;
 }
 
-/* На узком экране строка продукта теснее, чтобы название не сжималось в «столбик» */
-
-@media (max-width: 560px) {
-  .purchase {
-    gap: 8px;
-    padding: 10px 12px;
-  }
-
-  .purchase-toggle {
-    gap: 8px;
-  }
-
-  .purchase-count {
-    width: 72px;
-  }
-
-  .purchase-unit {
-    min-width: 56px;
-    font-size: 13px;
-  }
-
-  .purchase-group {
-    padding: 4px 6px 0;
-  }
-
-  .purchase-section-toggle {
-    gap: 8px;
-    padding: 8px 10px;
-    /* На узком экране заголовок «Мясное (животного происхождения)» помещается в одну строку */
-    font-size: 14px;
-  }
-
-  .purchase-section-list {
-    padding-left: 8px;
-  }
-}
-
-/* Вспомогательные */
+/* Вспомогательные --------------------------------------------------------------------------------- */
 
 .visually-hidden {
   position: absolute;
@@ -1352,18 +1629,10 @@ h1 {
   border: 0;
 }
 
-@media (prefers-reduced-motion: reduce) {
-  .event,
-  .todo {
-    transition: none;
-  }
-}
-
-/* Аккаунт и облачная синхронизация */
+/* Аккаунт и облачная синхронизация --------------------------------------------------------------- */
 
 /* Индикатор статуса синхронизации слева от кнопки аккаунта: значок-кнопка, полный текст —
-    во всплывающем блоке по нажатию на значок. Блок индикатора — такой же, как у кнопок
-    рядом с ним (44 px, та же рамка и фон) */
+   во всплывающем блоке по нажатию на значок */
 .account-status {
   display: inline-flex;
   align-items: center;
@@ -1398,8 +1667,7 @@ h1 {
 }
 
 /* Значок — кнопка 44 × 44, как кнопки рядом: открывает и закрывает всплывающий текст.
-    Цвет статуса при наведении сохраняется, подсвечивается только фон */
-
+   Цвет статуса при наведении сохраняется, подсвечивается только фон */
 .account-status-toggle {
   display: inline-flex;
   align-items: center;
@@ -1409,21 +1677,19 @@ h1 {
   padding: 0;
   font: inherit;
   color: inherit;
-  background: var(--color-surface);
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius);
+  background: none;
+  border: 0;
+  border-radius: 12px;
   cursor: pointer;
   transition: background-color var(--duration-fast);
 }
 
 .account-status-toggle:hover {
-  background: var(--color-surface-2);
+  background: var(--hover-bg);
 }
 
-/* Всплывающий текст статуса: от левого края индикатора, не шире 320 px и экрана
-    (блок кнопок стал узким — ячейки без адреса, — поэтому ширина от него не зависит).
-    Внизу — под кнопками; цвет текста — цвет статуса индикатора */
-
+/* Всплывающий текст статуса: от левого края индикатора, не шире 320 px и экрана.
+   Внизу — под кнопками; цвет текста — цвет статуса индикатора */
 .account-status-popup {
   position: absolute;
   top: calc(100% + 8px);
@@ -1440,29 +1706,25 @@ h1 {
   box-shadow: var(--shadow-1);
 }
 
-/* Кнопка аккаунта: без входа — значок пользователя и «Войти», после входа — аватар с первой
-    буквой адреса (значок и текст скрыты, data-account="in"): адрес любой длины занимает одну
-    ячейку 44 × 44, как кнопки рядом, поэтому блок кнопок помещается в строку с переключателем
-    даже на узком десктопе; полный адрес — в подсказке кнопки и шапке меню.
-    Блок — как у кнопок рядом (44 px, та же рамка и фон); при наведении рамка не меняется,
-    подсвечивается фон */
+/* Кнопка аккаунта: без входа — значок пользователя и «Войти» в «таблетке» с рамкой;
+   после входа — аватар с первой буквой адреса в круге 44 × 44 (значок и текст скрыты,
+   data-account="in"): адрес любой длины занимает одну ячейку, как кнопки рядом,
+   поэтому блок кнопок помещается в строку с переключателем даже на узком десктопе;
+   полный адрес — в подсказке кнопки и шапке меню */
 .account-button {
   width: auto;
-  min-width: 0;
-  min-height: 44px;
   gap: 8px;
-  padding: 0 12px;
-  font-family: inherit;
+  padding: 0 16px 0 12px;
   font-size: 14px;
   font-weight: 600;
-  color: var(--color-text);
-  transition: background-color var(--duration-fast);
+  color: var(--color-heading);
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-pill);
 }
 
 .account-button:hover {
-  color: var(--color-heading);
   background: var(--color-surface-2);
-  border-color: var(--color-border);
 }
 
 /* Обёртка значка пользователя — такой же элемент строки, как аватар и текст */
@@ -1472,8 +1734,13 @@ h1 {
 }
 
 .account-button[data-account='in'] {
-  min-width: 44px;
   padding: 0;
+  border-color: transparent;
+  background: none;
+}
+
+.account-button[data-account='in']:hover {
+  background: var(--hover-bg);
 }
 
 .account-button[data-account='in'] .account-button-icon,
@@ -1487,9 +1754,9 @@ h1 {
   flex: none;
   align-items: center;
   justify-content: center;
-  width: 28px;
-  height: 28px;
-  font-size: 14px;
+  width: 32px;
+  height: 32px;
+  font-size: 15px;
   font-weight: 700;
   line-height: 1;
   color: var(--color-on-accent);
@@ -1520,7 +1787,6 @@ h1 {
    открываются от @starting-style (прозрачные, чуть выше), закрываются тем же переходом —
    display меняется в его конце (allow-discrete). Скрытый блок не ловит нажатия.
    Браузер без этих средств показывает и прячет блок мгновенно */
-
 .account-menu,
 .account-status-popup {
   opacity: 1;
@@ -1547,7 +1813,7 @@ h1 {
 }
 
 /* Текст кнопки аккаунта — слово «Войти» (после входа текст скрыт, его заменяет аватар);
-    длинный текст обрезался бы многоточием */
+   длинный текст обрезался бы многоточием */
 .account-email {
   max-width: 112px;
   overflow: hidden;
@@ -1556,33 +1822,11 @@ h1 {
 }
 
 /* На телефоне над нижней панелью вкладок остаётся строка кнопок: кнопка аккаунта без входа
-    уже (значок и «Войти»), чтобы кнопки аккаунта и конфигурации уместились в ней;
-    после входа кнопка — такая же ячейка 44 × 44, как её соседи */
+   уже (значок и «Войти»), чтобы кнопки аккаунта и конфигурации уместились в ней */
 @media (max-width: 560px) {
   .account-button {
     max-width: 150px;
-    padding: 0 8px;
-  }
-
-  /* Кнопки конфигурации на телефоне — отдельные кнопки 44 × 44, а не один блок:
-     ячейки блока (36 px) меньше цели нажатия */
-  .toolbar {
-    gap: 8px;
-    padding: 0;
-    background: none;
-    border: 0;
-  }
-
-  .toolbar .icon-button {
-    width: 44px;
-    min-height: 44px;
-    background: var(--color-surface);
-    border: 1px solid var(--color-border);
-    border-radius: var(--radius);
-  }
-
-  .toolbar .icon-button:hover {
-    background: var(--color-surface-2);
+    padding: 0 12px 0 10px;
   }
 }
 
@@ -1593,10 +1837,9 @@ h1 {
 }
 
 /* Меню кнопки аккаунта — всплывающий блок под кнопками, выровнен по правому краю блока кнопок:
-    после входа над пунктами — шапка с адресом (первая строка меню, полный адрес), ниже —
-    «Войти» (без входа), «Повторить» (при ошибке синхронизации), «Настроить вкладки»,
-    «Версии данных», «Выйти»; у каждого пункта — значок */
-
+   после входа над пунктами — шапка с адресом (первая строка меню, полный адрес), ниже —
+   «Войти» (без входа), «Повторить» (при ошибке синхронизации), «Настроить вкладки»,
+   «Версии данных», «Выйти»; у каждого пункта — значок */
 .account-menu {
   position: absolute;
   top: calc(100% + 8px);
@@ -1605,8 +1848,7 @@ h1 {
   display: flex;
   flex-direction: column;
   gap: 4px;
-  /* Ширина — по содержимому, но не уже 240 px (пункты — в одну строку) и не шире экрана;
-     блок кнопок уже меню (ячейки без адреса), поэтому от его ширины меню не зависит */
+  /* Ширина — по содержимому, но не уже 240 px (пункты — в одну строку) и не шире экрана */
   min-width: min(240px, calc(100vw - 32px));
   width: max-content;
   max-width: min(320px, calc(100vw - 32px));
@@ -1618,9 +1860,9 @@ h1 {
 }
 
 /* Шапка меню — адрес вошедшего: приглушённой строкой над пунктами, с разделителем;
-    адрес любой длины переносится, а не расширяет меню */
+   адрес любой длины переносится, а не расширяет меню */
 .account-menu-user {
-  padding: 6px 12px 10px;
+  padding: 8px 12px 10px;
   margin-bottom: 4px;
   font-size: 13px;
   color: var(--color-text-muted);
@@ -1633,14 +1875,15 @@ h1 {
   align-items: center;
   gap: 10px;
   width: 100%;
+  min-height: 44px;
   padding: 10px 12px;
-  font-family: inherit;
   font-size: 14px;
+  font-weight: 500;
   text-align: left;
   color: var(--color-text);
   background: none;
   border: 0;
-  border-radius: var(--radius);
+  border-radius: var(--radius-sm);
   cursor: pointer;
 }
 
@@ -1653,18 +1896,20 @@ h1 {
 
 .account-menu-button:hover {
   color: var(--color-heading);
-  background: var(--color-bg);
+  background: var(--hover-bg);
 }
 
 .account-menu-button:hover .icon {
   color: var(--color-heading);
 }
 
-/* Окно аккаунта: вход, регистрация, восстановление пароля, вопрос о данных.
-   Появление и уход — плавные (opacity и сдвиг): открытие начинается от @starting-style,
-   закрытие доигрывает до конца, потому что display переходит в конце перехода
-   (allow-discrete). Браузер без них показывает и прячет окно мгновенно. */
+/* Окна -------------------------------------------------------------------------------------------- */
 
+/* Окно аккаунта (оно же окно конфликта, «Настроить вкладки» и «Версии данных»): вход,
+   регистрация, восстановление пароля, вопрос о данных. Появление и уход — плавные
+   (opacity и сдвиг): открытие начинается от @starting-style, закрытие доигрывает до конца,
+   потому что display переходит в конце перехода (allow-discrete).
+   Браузер без них показывает и прячет окно мгновенно. */
 .auth-dialog {
   width: min(420px, calc(100vw - 32px));
   max-width: none;
@@ -1675,6 +1920,7 @@ h1 {
   background: var(--color-surface);
   border: 1px solid var(--color-border);
   border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-1);
   opacity: 0;
   transform: translateY(10px);
   transition:
@@ -1717,17 +1963,20 @@ h1 {
 
 .auth-dialog-body {
   position: relative;
-  padding: 20px;
+  padding: 28px;
 }
 
 .auth-title {
   margin-bottom: 8px;
-  font-size: 18px;
+  font-size: 22px;
+  font-weight: 700;
+  line-height: 1.25;
+  letter-spacing: -0.01em;
   color: var(--color-heading);
 }
 
 .auth-intro {
-  margin-bottom: 12px;
+  margin-bottom: 20px;
   font-size: 14px;
   color: var(--color-text-muted);
 }
@@ -1737,24 +1986,26 @@ h1 {
 }
 
 .auth-field {
-  margin-bottom: 12px;
+  margin-bottom: 14px;
 }
 
 .auth-field label {
   display: block;
-  margin-bottom: 4px;
+  margin-bottom: 6px;
   font-size: 14px;
+  font-weight: 500;
 }
 
 .auth-field input {
   width: 100%;
-  padding: 10px 12px;
+  height: 44px;
+  padding: 0 14px;
   font-family: inherit;
   font-size: 16px;
   color: var(--color-text);
   background: var(--color-bg);
   border: 1px solid var(--color-border);
-  border-radius: var(--radius);
+  border-radius: 12px;
 }
 
 .auth-field input:focus {
@@ -1785,7 +2036,7 @@ h1 {
   color: var(--color-text-muted);
   background: none;
   border: 0;
-  border-radius: var(--radius);
+  border-radius: var(--radius-sm);
   cursor: pointer;
 }
 
@@ -1823,20 +2074,23 @@ h1 {
   color: var(--color-warning);
 }
 
+/* Кнопка окна: вторичная — вторичная поверхность без рамки; главная — заливка акцента */
 .auth-button {
+  min-height: 44px;
   padding: 10px 16px;
-  font-family: inherit;
   font-size: 14px;
+  font-weight: 600;
   color: var(--color-text);
-  background: var(--color-bg);
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius);
+  background: var(--color-surface-2);
+  border: 0;
+  border-radius: 12px;
   cursor: pointer;
+  transition: filter var(--duration-fast);
 }
 
 .auth-button:hover:not(:disabled) {
   color: var(--color-heading);
-  border-color: var(--color-accent);
+  filter: brightness(1.08);
 }
 
 .auth-button:disabled {
@@ -1846,17 +2100,14 @@ h1 {
 
 .auth-button-primary {
   width: 100%;
-  font-weight: 600;
+  font-weight: 700;
   color: var(--color-on-accent);
   background: var(--color-accent);
-  border-color: var(--color-accent);
 }
 
 .auth-button-primary:hover:not(:disabled) {
   color: var(--color-on-accent);
-  background: var(--color-accent);
-  border-color: var(--color-accent);
-  filter: brightness(1.1);
+  filter: brightness(1.08);
 }
 
 .auth-choice + .auth-choice,
@@ -1879,13 +2130,14 @@ h1 {
 
 .auth-link {
   padding: 0;
-  font-family: inherit;
   font-size: 14px;
+  font-weight: 500;
   color: var(--color-accent);
   background: none;
   border: 0;
   cursor: pointer;
   text-decoration: underline;
+  text-underline-offset: 3px;
 }
 
 .auth-link:hover {
@@ -1895,19 +2147,19 @@ h1 {
 /* Кнопка закрытия окна — иконка «крестик»; выше лоадера, чтобы окно можно было закрыть во время запроса */
 .auth-close {
   position: absolute;
-  top: 10px;
-  right: 10px;
+  top: 12px;
+  right: 12px;
   z-index: 2;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 32px;
-  height: 32px;
+  width: 40px;
+  height: 40px;
   padding: 0;
   color: var(--color-text-muted);
   background: none;
   border: 0;
-  border-radius: var(--radius);
+  border-radius: 12px;
   cursor: pointer;
 }
 
@@ -1918,6 +2170,7 @@ h1 {
 
 .auth-close:hover {
   color: var(--color-heading);
+  background: var(--hover-bg);
 }
 
 /* Лоадер: окно ждёт ответа сервера. Закрывает содержимое окна, кроме кнопки закрытия */
@@ -1935,7 +2188,7 @@ h1 {
   /* Без color-mix (старый браузер) окно закрывается непрозрачным фоном */
   background: var(--color-surface);
   background: color-mix(in srgb, var(--color-surface) 88%, transparent);
-  border-radius: var(--radius);
+  border-radius: var(--radius-lg);
 }
 
 .auth-spinner {
@@ -1962,45 +2215,7 @@ h1 {
   }
 }
 
-@media (prefers-reduced-motion: reduce) {
-  .auth-spinner,
-  .account-status-icon[data-icon="refresh-cw"] .icon {
-    animation-duration: 2s;
-  }
-
-  .purchase-section-marker .icon,
-  .events-past-marker .icon,
-  .list-editor-marker .icon,
-  .history-item-toggle-marker .icon,
-  .purchase-check::before,
-  .auth-dialog,
-  .auth-dialog::backdrop,
-  .account-menu,
-  .account-status-popup,
-  .server-notice,
-  .sync-progress,
-  .tab,
-  .toolbar .icon-button,
-  .account-button,
-  .account-status-toggle {
-    transition: none;
-  }
-
-  .sync-progress {
-    animation: none;
-    width: 100%;
-    transform: none;
-    opacity: 0.6;
-  }
-
-  .sync-progress[data-state='synced'],
-  .sync-progress[data-state='error'] {
-    opacity: 1;
-  }
-}
-
 /* Окно «Настроить вкладки»: список вкладок с галочками — оформление окна то же, что у окна аккаунта */
-
 .tabs-settings {
   display: grid;
   gap: 8px;
@@ -2012,12 +2227,15 @@ h1 {
   display: flex;
   align-items: center;
   gap: 12px;
-  padding: 10px 12px;
+  min-height: 48px;
+  padding: 8px 12px;
   font-size: 16px;
+  font-weight: 500;
   background: var(--color-bg);
   border: 1px solid var(--color-border);
-  border-radius: var(--radius);
+  border-radius: 12px;
   cursor: pointer;
+  transition: border-color var(--duration-fast);
 }
 
 .tabs-setting-label:hover {
@@ -2029,7 +2247,7 @@ h1 {
   width: 18px;
   height: 18px;
   margin: 0;
-  accent-color: var(--color-accent);
+  accent-color: var(--color-strong);
 }
 
 .tabs-setting-title {
@@ -2046,7 +2264,6 @@ h1 {
 }
 
 /* Окно конфликта данных: два блока — браузер и облако — рядом, карточки одинаковой высоты */
-
 .auth-dialog[data-mode='conflict'] {
   width: min(760px, calc(100vw - 32px));
 }
@@ -2061,7 +2278,7 @@ h1 {
   display: flex;
   flex-direction: column;
   gap: 8px;
-  padding: 12px;
+  padding: 14px;
   background: var(--color-bg);
   border: 1px solid var(--color-border);
   border-radius: var(--radius);
@@ -2085,16 +2302,17 @@ h1 {
 
 .auth-side-title {
   font-size: 16px;
+  font-weight: 700;
   color: var(--color-heading);
 }
 
 .auth-side-badge {
+  padding: 2px 8px;
   font-size: 12px;
   font-weight: 600;
   color: var(--color-next);
   background: var(--color-next-bg);
-  border-radius: var(--radius-sm);
-  padding: 2px 8px;
+  border-radius: var(--radius-pill);
   white-space: nowrap;
 }
 
@@ -2116,7 +2334,7 @@ h1 {
   gap: 4px 8px;
   padding: 4px 8px;
   border-left: 3px solid transparent;
-  border-radius: var(--radius-sm);
+  border-radius: var(--radius-xs);
   font-size: 14px;
 }
 
@@ -2184,12 +2402,11 @@ h1 {
   gap: 6px;
   padding: 6px 8px;
   border-left: 3px solid transparent;
-  border-radius: var(--radius-sm);
+  border-radius: var(--radius-xs);
 }
 
 .auth-task-marker,
 .history-change-marker {
-  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
   font-size: 14px;
   font-weight: 700;
   line-height: 20px;
@@ -2285,7 +2502,6 @@ h1 {
    к кнопке: срок и момент снимка в одной строке, под ними сводка, под ней кнопка «Что изменится»
    с предпросмотром отличий от текущих данных, внизу справа кнопка «Вернуть» (на телефоне —
    на всю ширину) или примечание */
-
 .history-dialog {
   width: min(560px, calc(100vw - 32px));
 }
@@ -2302,7 +2518,7 @@ h1 {
   flex-direction: column;
   align-items: stretch;
   gap: 8px;
-  padding: 12px;
+  padding: 14px;
   background: var(--color-bg);
   border: 1px solid var(--color-border);
   border-radius: var(--radius);
@@ -2325,7 +2541,7 @@ h1 {
 
 .history-item-title {
   font-size: 15px;
-  font-weight: 600;
+  font-weight: 700;
   color: var(--color-heading);
 }
 
@@ -2367,7 +2583,7 @@ h1 {
 }
 
 .history-item-toggle:hover {
-  color: var(--color-text);
+  color: var(--color-heading);
   background: var(--hover-bg);
 }
 
@@ -2409,7 +2625,7 @@ h1 {
 
 .history-change-section-title {
   font-size: 13px;
-  font-weight: 600;
+  font-weight: 700;
   color: var(--color-heading);
 }
 
@@ -2423,17 +2639,16 @@ h1 {
   grid-template-columns: 18px minmax(0, 1fr);
 }
 
-/* Элементы, скрывающиеся атрибутом hidden: блоки с собственным display */
+/* Телефон (≤560 px) ------------------------------------------------------------------------------- */
 
-/* Телефон (≤560 px): вкладки — закреплённая панель внизу экрана, видимые вкладки делят её
-   на равные ячейки «значок + подпись» (.tab-icon и .tab-label); скрытые вкладки места не занимают.
+/* Вкладки — закреплённая панель внизу экрана, видимые вкладки делят её на равные ячейки
+   «значок + подпись» (.tab-icon и .tab-label); скрытые вкладки места не занимают.
    Сверху остаются кнопки аккаунта и конфигурации. Body получает нижний отступ под панель,
    чтобы последняя строка списка не осталась под ней; фокус и якоря тоже учитывают панель. */
-
 @media (max-width: 560px) {
   :root {
     --page-pad: 12px;
-    --tabbar-height: 60px;
+    --tabbar-height: 64px;
   }
 
   html {
@@ -2448,7 +2663,44 @@ h1 {
     padding-left: calc(var(--page-pad) + env(safe-area-inset-left, 0px));
   }
 
-  /* Панель — не «сегментированный» блок: без отступов, скругления и боковых рамок */
+  .topbar {
+    margin-bottom: 16px;
+  }
+
+  /* Циферблат компактнее: диск 96 px, число 38 px, название 22 px */
+  .event.next {
+    --dial: 6rem;
+    gap: 16px;
+    padding: 16px;
+  }
+
+  .event-remaining-value {
+    font-size: 38px;
+  }
+
+  .event-remaining-value-long {
+    font-size: 24px;
+  }
+
+  .event.next .event-label {
+    font-size: 22px;
+  }
+
+  .event.next .event-emoji {
+    margin-right: 8px;
+    font-size: 26px;
+  }
+
+  #panel-schedule {
+    --time-col: 2.85rem;
+    --rail-x: calc(var(--time-col) + 26px);
+  }
+
+  .event:not(.next) .event-time {
+    margin-right: 44px;
+  }
+
+  /* Панель — полоса поверхности с линией по верхнему краю */
   .tabs {
     position: fixed;
     right: 0;
@@ -2459,7 +2711,7 @@ h1 {
     grid-auto-flow: column;
     grid-auto-columns: 1fr;
     gap: 0;
-    padding: 0 env(safe-area-inset-right, 0px) env(safe-area-inset-bottom, 0px) env(safe-area-inset-left, 0px);
+    padding: 6px env(safe-area-inset-right, 0px) env(safe-area-inset-bottom, 0px) env(safe-area-inset-left, 0px);
     background: var(--color-surface);
     border: 0;
     border-top: 1px solid var(--color-border);
@@ -2471,40 +2723,40 @@ h1 {
     flex-direction: column;
     align-items: center;
     justify-content: center;
-    gap: 2px;
+    gap: 4px;
     /* Высота ячейки — на две строки подписи: «Ежедневные задачи» переносится */
     min-height: var(--tabbar-height);
-    padding: 4px 2px;
+    padding: 6px 2px;
     font-size: 12px;
+    font-weight: 500;
     line-height: 1.15;
     text-align: center;
     white-space: normal;
-    background: none;
-    border: 0;
     border-radius: 0;
-    touch-action: manipulation;
   }
 
   .tab:hover {
     background: var(--hover-bg);
   }
 
-  /* Активная вкладка — цветом акцента и полосой по верхнему краю панели, без «ползунка» */
+  /* Активная вкладка — насыщенная «таблетка» за значком, как активная вкладка настольного
+     переключателя, и подпись ярче; без «ползунка» */
   .tab[aria-selected="true"] {
-    color: var(--color-accent);
+    color: var(--color-text-muted);
     background: none;
-    box-shadow: inset 0 2px 0 0 var(--color-accent);
-  }
-
-  .tab:focus-visible {
-    outline-offset: -2px;
   }
 
   .tab-icon {
     display: inline-flex;
-    width: 22px;
-    height: 22px;
-    color: currentColor;
+    align-items: center;
+    justify-content: center;
+    width: 52px;
+    height: 28px;
+    color: var(--color-text-muted);
+    border-radius: var(--radius-pill);
+    transition:
+      color var(--duration-fast),
+      background-color var(--duration-fast);
   }
 
   .tab-icon .icon {
@@ -2512,7 +2764,21 @@ h1 {
     height: 22px;
   }
 
-  /* Подпись всегда высотой в две строки (2 × line-height 1.15): однострочная стоит в ней
+  .tab[aria-selected="true"] .tab-icon {
+    color: var(--color-on-strong);
+    background: var(--color-strong);
+  }
+
+  .tab[aria-selected="true"] .tab-label {
+    color: var(--color-heading);
+    font-weight: 600;
+  }
+
+  .tab:focus-visible {
+    outline-offset: -2px;
+  }
+
+  /* Подпись всегда высотой на две строки (2 × line-height 1.15): однострочная стоит в ней
      по центру, поэтому значки и первые строки подписей во всех ячейках — на одной высоте */
   .tab-label {
     display: flex;
@@ -2525,13 +2791,15 @@ h1 {
   }
 
   /* Счётчик — у правого верхнего угла значка, как у значка приложения на домашнем экране */
-  .tab-badge {
-    top: 3px;
-    right: calc(50% - 19px);
+  .tab-badge,
+  .tab[aria-selected="true"] .tab-badge {
+    top: 1px;
+    right: calc(50% - 25px);
+    border-color: var(--color-surface);
   }
 
-  /* Цель нажатия — не меньше 44 px: кнопки-иконки верхней строки, кнопка-иконка «Выделить все»
-     в покупках, кнопка закрытия окна, кнопка-отметка задачи и значок статуса */
+  /* Цель нажатия — не меньше 44 px: кнопка-иконка «Выделить все» в покупках, кнопка закрытия
+     окна, глазок пароля и значок статуса (кнопки-иконки верхней строки уже такие) */
   .icon-button,
   .shopping-tool-icon {
     width: 44px;
@@ -2543,9 +2811,13 @@ h1 {
     width: auto;
   }
 
+  .auth-dialog-body {
+    padding: 24px 20px;
+  }
+
   .auth-close {
-    top: 6px;
-    right: 6px;
+    top: 8px;
+    right: 8px;
     width: 44px;
     height: 44px;
   }
@@ -2555,17 +2827,8 @@ h1 {
   }
 
   .todo-check {
-    width: 32px;
-    height: 32px;
-  }
-
-  .account-status-toggle {
-    min-width: 44px;
-  }
-
-  /* Заголовок свёрнутого блока текста списка — цель нажатия не меньше 44 px */
-  .list-editor-toggle {
-    min-height: 44px;
+    width: 30px;
+    height: 30px;
   }
 
   /* Кнопки действий строки задачи на телефоне видны всегда */
@@ -2578,8 +2841,13 @@ h1 {
     height: 40px;
   }
 
-  /* Строка продукта: количество и единицы уже, «Удалить» видна всегда */
+  /* Строка продукта теснее, чтобы название не сжималось в «столбик»; «Удалить» видна всегда */
   .purchase {
+    gap: 8px;
+    padding: 8px 4px 8px 4px;
+  }
+
+  .purchase-toggle {
     gap: 8px;
   }
 
@@ -2588,13 +2856,30 @@ h1 {
   }
 
   .purchase-unit {
-    width: 56px;
+    width: 52px;
+    padding: 0 6px;
+    font-size: 13px;
   }
 
   .purchase-delete {
     width: 40px;
     height: 40px;
     opacity: 1;
+  }
+
+  /* Заголовок «Мясное (животного происхождения)» помещается в одну строку */
+  .purchase-section-toggle {
+    gap: 8px;
+    font-size: 14px;
+  }
+
+  .purchase-section-list {
+    margin-left: 13px;
+    padding-left: 11px;
+  }
+
+  .purchase-group {
+    padding-left: 8px;
   }
 
   .auth-sides {
@@ -2609,7 +2894,7 @@ h1 {
   }
 }
 
-/* Доступность ------------------------------------------------------------------------------------ */
+/* Доступность ------------------------------------------------------------------------------------- */
 
 /* Ссылка «перейти к содержимому»: первая в обходе Tab, скрыта, пока не получит фокус */
 .skip-link {
@@ -2622,7 +2907,7 @@ h1 {
   font-weight: 600;
   text-decoration: none;
   background: var(--color-accent);
-  border-radius: var(--radius);
+  border-radius: 0 0 var(--radius) 0;
 }
 
 .skip-link:focus {
@@ -2638,11 +2923,34 @@ h1 {
     outline-offset: -4px;
   }
 
+  .tab[aria-selected="true"] .tab-icon {
+    outline: 2px solid Highlight;
+    outline-offset: -2px;
+  }
+
+  /* Циферблат без заливок: кольцо — сплошной контур диска */
+  .event.next .event-remaining::before {
+    background: none;
+  }
+
+  .event.next .event-remaining {
+    border: 2px solid CanvasText;
+  }
+
+  /* Ось времени: линия и точки — системным цветом текста */
+  .event:not(.next)::before {
+    background: CanvasText;
+  }
+
+  .event:not(.next)::after {
+    background: CanvasText;
+    box-shadow: none;
+  }
+
   .auth-dialog,
   .account-menu,
   .account-status-popup,
   .toast,
-  .empty-state,
   .server-notice,
   .auth-side-badge,
   .auth-side-section-changed,
@@ -2657,10 +2965,68 @@ h1 {
   }
 }
 
-/* Тосты: короткие сообщения внизу по центру, над контентом. Область не ловит нажатия,
+/* Меньше движения --------------------------------------------------------------------------------- */
+
+@media (prefers-reduced-motion: reduce) {
+  /* Циферблат наполняется сразу, отметка задачи не подпрыгивает */
+  .event.next .event-remaining {
+    transition: none;
+  }
+
+  .todo-check-pop {
+    animation: none;
+  }
+
+  /* Спиннеры продолжают показывать, что идёт запрос, — медленно */
+  .auth-spinner,
+  .account-status-icon[data-icon="refresh-cw"] .icon {
+    animation-duration: 2s;
+  }
+
+  /* Остальные переходы — мгновенно */
+  .todo,
+  .todo-check,
+  .todo-check .icon,
+  .purchase,
+  .purchase-check,
+  .purchase-check::before,
+  .purchase-delete,
+  .purchase-section-marker .icon,
+  .events-past-marker .icon,
+  .list-editor-marker .icon,
+  .history-item-toggle-marker .icon,
+  .auth-dialog,
+  .auth-dialog::backdrop,
+  .account-menu,
+  .account-status-popup,
+  .server-notice,
+  .sync-progress,
+  .tab,
+  .tab-icon,
+  .icon-button,
+  .account-button,
+  .account-status-toggle {
+    transition: none;
+  }
+
+  .sync-progress {
+    animation: none;
+    width: 100%;
+    transform: none;
+    opacity: 0.6;
+  }
+
+  .sync-progress[data-state='synced'],
+  .sync-progress[data-state='error'] {
+    opacity: 1;
+  }
+}
+
+/* Тосты ------------------------------------------------------------------------------------------- */
+
+/* Короткие сообщения внизу по центру, над контентом. Область не ловит нажатия,
    тост — ловит: на нём может быть кнопка действия. Появление — от @starting-style,
    уход — тем же переходом (allow-discrete); на телефоне тост выше панели вкладок */
-
 .toasts {
   position: fixed;
   right: 0;
@@ -2684,7 +3050,7 @@ h1 {
   line-height: 1.4;
   background: var(--color-surface);
   border: 1px solid var(--color-border);
-  border-radius: var(--radius-lg);
+  border-radius: var(--radius);
   box-shadow: var(--shadow-1);
   opacity: 1;
   transform: none;
@@ -2715,11 +3081,11 @@ h1 {
 
 .toast-action {
   flex: none;
-  padding: 6px 10px;
+  min-height: 36px;
+  padding: 6px 12px;
   color: var(--color-accent);
-  font-family: inherit;
   font-size: 14px;
-  font-weight: 600;
+  font-weight: 700;
   background: none;
   border: 0;
   border-radius: var(--radius-sm);
@@ -2741,12 +3107,6 @@ h1 {
   }
 }
 
-@media (prefers-reduced-motion: reduce) {
-  .toast {
-    transition: none;
-  }
-}
-
 /* Извещение «сервер недоступен»: всплывающий блок вверху по центру, без фокуса;
    закрывается кнопкой, Esc и сам через 10 с */
 .server-notice {
@@ -2762,7 +3122,7 @@ h1 {
   color: var(--color-heading);
   background: var(--color-surface);
   border: 1px solid var(--color-border);
-  border-radius: var(--radius-lg);
+  border-radius: var(--radius);
   box-shadow: var(--shadow-1);
   opacity: 1;
   transform: translate(-50%, 0);

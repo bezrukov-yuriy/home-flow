@@ -205,20 +205,20 @@ function renderLetter(letter: OutboxLetter, now: Date): string {
 }
 
 const PAGE_STYLE = `
-body { margin: 0; padding: 24px; background: #1a1a2e; color: #e6e6f0; font: 16px/1.5 system-ui, sans-serif; }
+body { margin: 0; padding: 24px; background: #161411; color: #ede8e0; font: 16px/1.45 system-ui, sans-serif; }
 main { max-width: 72rem; margin: 0 auto; }
 h1 { margin: 0 0 8px; font-size: 1.5rem; }
 p { margin: 0 0 12px; max-width: 72ch; }
 .letters { display: grid; gap: 12px; margin: 16px 0 0; padding: 0; list-style: none; }
-.letter { padding: 12px 16px; border: 1px solid #34345a; border-radius: 10px; background: #20203a; }
+.letter { padding: 12px 16px; border: 1px solid #3b362f; border-radius: 14px; background: #1f1c18; }
 .letter.expired { opacity: 0.65; }
 .letter-head { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 4px 16px; }
 .email { font-weight: 600; overflow-wrap: anywhere; }
-.status { color: #8ef0b0; white-space: nowrap; }
+.status { color: #7ddb90; white-space: nowrap; }
 .expired .status { color: #ffb3b3; }
-.link { display: block; margin: 8px 0 6px; padding: 8px 10px; border-radius: 6px; background: #12121f; color: #cfe3ff;
+.link { display: block; margin: 8px 0 6px; padding: 8px 10px; border-radius: 6px; background: #2a2622; color: #bfe9f8;
   font: 14px/1.45 ui-monospace, Consolas, monospace; overflow-wrap: anywhere; user-select: all; cursor: text; }
-time { font-size: 13px; color: #a0a0c0; }
+time { font-size: 13px; color: #a89f93; }
 `;
 
 const EMPTY_STATE =

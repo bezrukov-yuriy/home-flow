@@ -12,9 +12,9 @@ const OUT_DIR = path.resolve(import.meta.dirname, '../public/icons');
 
 // Палитра — цвета приложения (переменные в src/styles.css).
 const PALETTE = {
-  background: '#1a1a2e', // --color-bg
+  background: '#161411', // --color-bg
   face: '#53d8fb', // --color-accent
-  hands: '#16213e', // --color-surface
+  hands: '#1f1c18', // --color-surface
 };
 
 // Чертёж иконки в координатах 512×512: часы на скруглённом квадрате.

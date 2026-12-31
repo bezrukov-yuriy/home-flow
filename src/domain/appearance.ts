@@ -19,8 +19,8 @@ export const THEME_SETTINGS: readonly ThemeSetting[] = ['system', 'light', 'dark
  * по нему браузер окрашивает адресную строку и панель вкладок.
  */
 export const THEME_COLORS: Readonly<Record<Theme, string>> = {
-  light: '#f5f6fa',
-  dark: '#1a1a2e',
+  light: '#f5f3ef',
+  dark: '#161411',
 };
 
 /**

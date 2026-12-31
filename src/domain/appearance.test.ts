@@ -39,8 +39,8 @@ describe('resolveTheme', () => {
 
 describe('THEME_COLORS', () => {
   it('has a background colour for every theme and every setting resolves to one', () => {
-    expect(THEME_COLORS.light).toBe('#f5f6fa');
-    expect(THEME_COLORS.dark).toBe('#1a1a2e');
+    expect(THEME_COLORS.light).toBe('#f5f3ef');
+    expect(THEME_COLORS.dark).toBe('#161411');
     for (const setting of THEME_SETTINGS) {
       expect(THEME_COLORS[resolveTheme(setting, true)]).toMatch(/^#[0-9a-f]{6}$/);
       expect(THEME_COLORS[resolveTheme(setting, false)]).toMatch(/^#[0-9a-f]{6}$/);

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { buildTimeline, splitTimeline, STARTED_WINDOW_MS, startedEvent, startedMessage } from './timeline';
+import { buildTimeline, splitTimeline, STARTED_WINDOW_MS, nextIntervalProgress, startedEvent, startedMessage } from './timeline';
 import type { ScheduleEvent, TimelineEntry } from './types';
 
 function makeEvent(line: number, hour: number, minute: number): ScheduleEvent {
@@ -231,5 +231,50 @@ describe('splitTimeline', () => {
     const events = [makeEvent(1, 9, 0)];
     splitTimeline(events, new Date(2026, 11, 15, 12));
     expect(events.length).toBe(1);
+  });
+});
+
+describe('nextIntervalProgress', () => {
+  it('is the share of the way from the previous event of the day to the next one', () => {
+    const now = new Date(2026, 11, 15, 11, 0, 0);
+    const split = splitTimeline([makeEvent(1, 9, 0), makeEvent(2, 13, 0)], now);
+
+    const next = split.upcoming.entries[0] as TimelineEntry;
+
+    expect(nextIntervalProgress(next, split.past[0])).toBe(0.5);
+    // Полдень 12:00 — три четверти пути от 09:00 до 13:00.
+    const later = splitTimeline([makeEvent(1, 9, 0), makeEvent(2, 13, 0)], new Date(2026, 11, 15, 12, 0, 0));
+    expect(nextIntervalProgress(later.upcoming.entries[0] as TimelineEntry, later.past[0])).toBe(0.75);
+  });
+
+  it('starts the interval at midnight when nothing has passed yet today', () => {
+    const now = new Date(2026, 11, 15, 6, 30, 0);
+    const split = splitTimeline([makeEvent(1, 13, 0)], now);
+
+    expect(split.past).toEqual([]);
+    expect(nextIntervalProgress(split.upcoming.entries[0] as TimelineEntry, split.past[0])).toBe(0.5);
+  });
+
+  it('is 0 right after the previous event and 1 when the next event has come', () => {
+    const events = [makeEvent(1, 9, 0), makeEvent(2, 13, 0)];
+
+    const justAfter = splitTimeline(events, new Date(2026, 11, 15, 9, 0, 30));
+    expect(nextIntervalProgress(justAfter.upcoming.entries[0] as TimelineEntry, justAfter.past[0]))
+      .toBeCloseTo(30_000 / (4 * 3_600_000), 10);
+
+    const arrived = splitTimeline(events, new Date(2026, 11, 15, 13, 0, 0));
+    expect(arrived.upcoming.entries[0]?.isNext).toBe(true);
+    expect(nextIntervalProgress(arrived.upcoming.entries[0] as TimelineEntry, arrived.past[0])).toBe(1);
+  });
+
+  it('never leaves 0..1: a zero-length interval counts as passed, an overslept one as just begun', () => {
+    const at = new Date(2026, 11, 15, 12, 0, 0);
+    const event = makeEvent(1, 12, 0);
+    const sameTime: TimelineEntry = { event, at, remainingMs: 60_000, isNext: true };
+    expect(nextIntervalProgress(sameTime, { event: makeEvent(2, 12, 0), at })).toBe(1);
+
+    const overslept: TimelineEntry = { event, at, remainingMs: 2 * 3_600_000, isNext: true };
+    const anHourBefore = new Date(2026, 11, 15, 11, 0, 0);
+    expect(nextIntervalProgress(overslept, { event: makeEvent(3, 11, 0), at: anHourBefore })).toBe(0);
   });
 });

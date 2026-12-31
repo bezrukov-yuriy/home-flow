@@ -1,7 +1,8 @@
 import type { ParseIssue, Timeline } from '../domain/types';
 import type { PastEvent } from '../domain/timeline';
 import { formatTime } from '../domain/schedule';
-import { formatRemaining } from '../domain/format';
+import { formatRemaining, splitRemaining } from '../domain/format';
+import { nextIntervalProgress } from '../domain/timeline';
 import { renderIssueList } from './issueList';
 
 /** Элементы DOM для представления расписания. */
@@ -128,7 +129,35 @@ export function createDayScheduleView(
     applyPastExpanded();
   }
 
-  function renderCards(timeline: Timeline) {
+  /**
+   * Рисует отсчёт ближайшего события тремя частями: «через» и «мин» мелко, число крупно
+   * (циферблат в CSS). «сейчас» — одним словом. Пробелы между частями оставляют тот же текст,
+   * что дал formatRemaining.
+   */
+  function renderRemaining(remaining: Element, text: string): void {
+    const parts = splitRemaining(text);
+    if (parts === null) {
+      remaining.textContent = text;
+      return;
+    }
+    const lead = doc.createElement('span');
+    lead.className = 'event-remaining-lead';
+    lead.textContent = parts.lead;
+    const value = doc.createElement('span');
+    // С часами значение длиннее («1ч 5») — класс уменьшает его, чтобы оно поместилось в диске
+    value.className = parts.value.length > 2 ? 'event-remaining-value event-remaining-value-long' : 'event-remaining-value';
+    value.textContent = parts.value;
+    const unit = doc.createElement('span');
+    unit.className = 'event-remaining-unit';
+    unit.textContent = parts.unit;
+    remaining.replaceChildren(lead, doc.createTextNode(' '), value, doc.createTextNode(' '), unit);
+  }
+
+  /**
+   * Рисует карточки будущих событий. previous — самое недавнее прошедшее событие дня
+   * (или undefined): от него до ближайшего считается пройденная доля интервала.
+   */
+  function renderCards(timeline: Timeline, previous: PastEvent | undefined): void {
     const newIds = new Set<string>();
     const ordered: HTMLLIElement[] = [];
 
@@ -149,9 +178,12 @@ export function createDayScheduleView(
       if (entry.isNext) {
         li.classList.add('next');
         li.setAttribute('aria-current', 'true');
+        // Пройденная доля интервала до события — кольцо-циферблат рисует CSS по --progress.
+        li.style.setProperty('--progress', nextIntervalProgress(entry, previous).toFixed(4));
       } else {
         li.classList.remove('next');
         li.removeAttribute('aria-current');
+        li.style.removeProperty('--progress');
       }
 
       ordered.push(li);
@@ -197,7 +229,7 @@ export function createDayScheduleView(
         li.append(remaining);
       }
       if (entry.isNext) {
-        remaining.textContent = formatRemaining(entry.remainingMs);
+        renderRemaining(remaining, formatRemaining(entry.remainingMs));
       } else {
         remaining.textContent = '';
       }
@@ -215,7 +247,7 @@ export function createDayScheduleView(
 
   return {
     render(timeline, issuesList, past = []) {
-      renderCards(timeline);
+      renderCards(timeline, past[0]);
       if (emptyState !== undefined) {
         emptyState.hidden = timeline.entries.length > 0;
       }

@@ -125,3 +125,22 @@ export function startedEvent(previousNext: TimelineEntry | null, now: Date): Sch
 export function startedMessage(event: ScheduleEvent): string {
   return `Началось: ${event.label}`;
 }
+
+/**
+ * Доля интервала до ближайшего события, которая уже прошла, — от 0 до 1: кольцо-циферблат
+ * в карточке ближайшего события. Интервал начинается в момент предыдущего события дня
+ * (самого недавнего из прошедших — `splitTimeline().past[0]`), а если сегодня ничего
+ * ещё не прошло — в полночь. Момент «сейчас» выводится из самой записи: `at` минус `remainingMs`.
+ */
+export function nextIntervalProgress(next: TimelineEntry, previous: PastEvent | undefined): number {
+  const end = next.at.getTime();
+  const start = previous === undefined
+    ? new Date(next.at.getFullYear(), next.at.getMonth(), next.at.getDate()).getTime()
+    : previous.at.getTime();
+  const total = end - start;
+  if (total <= 0) {
+    return 1;
+  }
+  const elapsed = total - next.remainingMs;
+  return Math.min(1, Math.max(0, elapsed / total));
+}

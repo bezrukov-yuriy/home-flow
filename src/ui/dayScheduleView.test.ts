@@ -2,9 +2,11 @@ import { readFileSync } from 'node:fs';
 import { afterEach, describe, expect, it } from 'vitest';
 import type { DayScheduleView, DayScheduleViewElements } from './dayScheduleView';
 import { createDayScheduleView } from './dayScheduleView';
-import { buildTimeline, splitTimeline } from '../domain/timeline';
+import { buildTimeline, nextIntervalProgress, splitTimeline } from '../domain/timeline';
+import type { TimelineEntry } from '../domain/types';
 import { parseSchedule } from '../domain/schedule';
 import { formatTime } from '../domain/schedule';
+import { formatRemaining } from '../domain/format';
 
 function makeElements(): DayScheduleViewElements {
   const list = document.createElement('ol');
@@ -47,6 +49,95 @@ describe('createDayScheduleView', () => {
     expect(second.className).toBe('event');
     expect(second.getAttribute('aria-current')).toBeNull();
     expect(second.querySelector('.event-remaining')?.textContent).toBe('');
+  });
+
+  it('next card: the countdown is lead, value and unit — the same text formatRemaining gives', () => {
+    const elements = makeElements();
+    const view = createDayScheduleView(elements);
+    const timeline = buildTimeline(parseSchedule('🌅 09:00 встать\n🍽 13:00 обед').events, new Date(2026, 11, 15, 12, 38, 0));
+
+    view.render(timeline, []);
+
+    const remaining = elements.list.querySelector('.event.next .event-remaining');
+    expect(remaining?.querySelector('.event-remaining-lead')?.textContent).toBe('через');
+    const value = remaining?.querySelector('.event-remaining-value');
+    expect(value?.textContent).toBe('22');
+    expect(value?.className).toBe('event-remaining-value');
+    expect(remaining?.querySelector('.event-remaining-unit')?.textContent).toBe('мин');
+    expect(remaining?.textContent).toBe(formatRemaining((timeline.entries[0] as TimelineEntry).remainingMs));
+    expect(remaining?.textContent).toBe('через 22 мин');
+  });
+
+  it('next card: hours and minutes stay together in the value', () => {
+    const elements = makeElements();
+    const view = createDayScheduleView(elements);
+    const timeline = buildTimeline(parseSchedule('🍽 13:00 обед').events, new Date(2026, 11, 15, 10, 23, 0));
+
+    view.render(timeline, []);
+
+    const remaining = elements.list.querySelector('.event.next .event-remaining');
+    const value = remaining?.querySelector('.event-remaining-value');
+    expect(value?.textContent).toBe('2ч 37');
+    expect(value?.className).toBe('event-remaining-value event-remaining-value-long');
+    expect(remaining?.querySelector('.event-remaining-unit')?.textContent).toBe('мин');
+    expect(remaining?.textContent).toBe('через 2ч 37 мин');
+  });
+
+  it('next card: "сейчас" is one word without parts', () => {
+    const elements = makeElements();
+    const view = createDayScheduleView(elements);
+    const timeline = buildTimeline(parseSchedule('🍽 13:00 обед').events, new Date(2026, 11, 15, 12, 59, 30));
+
+    view.render(timeline, []);
+
+    const remaining = elements.list.querySelector('.event.next .event-remaining');
+    expect(remaining?.textContent).toBe('сейчас');
+    expect(remaining?.children.length).toBe(0);
+  });
+
+  it('next card carries the passed share of the interval as --progress; other cards carry none', () => {
+    const elements = makeElements();
+    const view = createDayScheduleView(elements);
+    const events = parseSchedule('🌅 09:00 встать\n🍽 13:00 обед\n🌙 21:00 спать').events;
+    const split = splitTimeline(events, new Date(2026, 11, 15, 11, 0, 0));
+
+    view.render(split.upcoming, [], split.past);
+
+    const next = elements.list.children[0] as HTMLElement;
+    const later = elements.list.children[1] as HTMLElement;
+    expect(next.className).toBe('event next');
+    expect(next.style.getPropertyValue('--progress')).toBe('0.5000');
+    expect(next.style.getPropertyValue('--progress'))
+      .toBe(nextIntervalProgress(split.upcoming.entries[0] as TimelineEntry, split.past[0]).toFixed(4));
+    expect(later.style.getPropertyValue('--progress')).toBe('');
+  });
+
+  it('without a previous event the interval starts at midnight: 06:30 → 13:00 is one half', () => {
+    const elements = makeElements();
+    const view = createDayScheduleView(elements);
+    const split = splitTimeline(parseSchedule('🍽 13:00 обед').events, new Date(2026, 11, 15, 6, 30, 0));
+
+    view.render(split.upcoming, [], split.past);
+
+    const next = elements.list.children[0] as HTMLElement;
+    expect(next.style.getPropertyValue('--progress')).toBe('0.5000');
+  });
+
+  it('the progress leaves the card that stopped being next', () => {
+    const elements = makeElements();
+    const view = createDayScheduleView(elements);
+    const events = parseSchedule('🌅 09:00 встать\n🍽 13:00 обед').events;
+
+    view.render(splitTimeline(events, FIXTURE_DATE).upcoming, [], splitTimeline(events, FIXTURE_DATE).past);
+    expect((elements.list.children[0] as HTMLElement).style.getPropertyValue('--progress')).not.toBe('');
+
+    const later = splitTimeline(events, new Date(2026, 11, 15, 9, 30, 0));
+    view.render(later.upcoming, [], later.past);
+
+    expect(elements.list.children.length).toBe(1);
+    const only = elements.list.children[0] as HTMLElement;
+    expect(only.className).toBe('event next');
+    expect(only.style.getPropertyValue('--progress')).toBe((30 / 240).toFixed(4));
   });
 
   it('reuses the same li element for the same event id across two renders', () => {
